@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TDashcam Studio</title>
     <link rel="icon" href="logo.png" type="image/png">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <link rel="stylesheet" href="vendor/flatpickr.min.css">
     <link rel="stylesheet" href="styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+    <script src="vendor/qrcode.min.js"></script>
 </head>
 <body>
     <div class="container">
@@ -522,33 +522,72 @@
 
                 <div class="ai-config-grid">
                     <div class="ai-section-box">
-                        <div class="ai-section-title">1. 选择本地大模型 CLI</div>
-                        <div id="aiProviderCards" class="ai-provider-cards">
-                            <label class="ai-provider-card" data-provider="codex">
-                                <input type="radio" name="aiProvider" value="codex" checked>
-                                <div class="ai-provider-meta">
-                                    <div class="ai-provider-name">Codex CLI</div>
-                                    <div class="ai-provider-status" data-status-for="codex">检测中...</div>
-                                </div>
-                            </label>
-                            <label class="ai-provider-card" data-provider="agy">
-                                <input type="radio" name="aiProvider" value="agy">
-                                <div class="ai-provider-meta">
-                                    <div class="ai-provider-name">AGY CLI</div>
-                                    <div class="ai-provider-status" data-status-for="agy">检测中...</div>
-                                </div>
-                            </label>
-                            <label class="ai-provider-card" data-provider="claude">
-                                <input type="radio" name="aiProvider" value="claude">
-                                <div class="ai-provider-meta">
-                                    <div class="ai-provider-name">Claude Code CLI</div>
-                                    <div class="ai-provider-status" data-status-for="claude">检测中...</div>
-                                </div>
-                            </label>
+                        <div id="aiDirectProviderSection">
+                            <div class="ai-section-title">1. 选择本地大模型 CLI</div>
+                            <div id="aiProviderCards" class="ai-provider-cards">
+                                <label class="ai-provider-card" data-provider="codex">
+                                    <input type="radio" name="aiProvider" value="codex" checked>
+                                    <div class="ai-provider-meta">
+                                        <div class="ai-provider-name">Codex CLI</div>
+                                        <div class="ai-provider-status" data-status-for="codex">检测中...</div>
+                                    </div>
+                                </label>
+                                <label class="ai-provider-card" data-provider="agy">
+                                    <input type="radio" name="aiProvider" value="agy">
+                                    <div class="ai-provider-meta">
+                                        <div class="ai-provider-name">AGY CLI</div>
+                                        <div class="ai-provider-status" data-status-for="agy">检测中...</div>
+                                    </div>
+                                </label>
+                                <label class="ai-provider-card" data-provider="claude">
+                                    <input type="radio" name="aiProvider" value="claude">
+                                    <div class="ai-provider-meta">
+                                        <div class="ai-provider-name">Claude Code CLI</div>
+                                        <div class="ai-provider-status" data-status-for="claude">检测中...</div>
+                                    </div>
+                                </label>
+                            </div>
+                            <div class="ai-inline-field">
+                                <label for="aiModelOverride">指定模型（可选，留空用 CLI 默认模型）</label>
+                                <input type="text" id="aiModelOverride" placeholder="如：gpt-5.4 / gemini-4-neon-high / sonnet">
+                            </div>
                         </div>
-                        <div class="ai-inline-field">
-                            <label for="aiModelOverride">指定模型（可选，留空用 CLI 默认模型）</label>
-                            <input type="text" id="aiModelOverride" placeholder="如：gpt-5.4 / gemini-4-neon-high / sonnet">
+
+                        <!-- Mac App Store Sandbox Mode (HTTP Vision API or Direct Lossless Cut) -->
+                        <div id="aiMasApiSection" style="display: none;">
+                            <div class="ai-section-title">1. 选择分析方式（App Store 沙箱安全版）</div>
+                            <div class="ai-provider-cards">
+                                <label class="ai-provider-card">
+                                    <input type="radio" name="masMode" value="http_api" checked>
+                                    <div class="ai-provider-meta">
+                                        <div class="ai-provider-name">视觉大模型 HTTP API（OpenAI 兼容 / Ollama）</div>
+                                        <div class="ai-provider-status ok">仅通过网络接口发送抽帧分析，无需外部命令行</div>
+                                    </div>
+                                </label>
+                                <label class="ai-provider-card">
+                                    <input type="radio" name="masMode" value="direct_cut">
+                                    <div class="ai-provider-meta">
+                                        <div class="ai-provider-name">直接无损提取原片（10–15秒）+ 3 张原图</div>
+                                        <div class="ai-provider-status ok">完全离线，免 API Key，一键生成举报取证材料</div>
+                                    </div>
+                                </label>
+                            </div>
+                            <div id="aiMasHttpFields">
+                                <div class="ai-inline-field" style="margin-bottom: 8px;">
+                                    <label for="masApiBaseUrl">API Base URL（支持 OpenAI / DeepSeek / 通义千问 / 本地 Ollama）</label>
+                                    <input type="url" id="masApiBaseUrl" placeholder="https://api.openai.com/v1 或 http://127.0.0.1:11434/v1">
+                                </div>
+                                <div class="ai-two-col">
+                                    <div class="ai-inline-field">
+                                        <label for="masApiKey">API Key（本地 Ollama 可留空）</label>
+                                        <input type="password" id="masApiKey" placeholder="sk-...">
+                                    </div>
+                                    <div class="ai-inline-field">
+                                        <label for="masApiModel">视觉模型名称</label>
+                                        <input type="text" id="masApiModel" placeholder="gpt-4o-mini / qwen-vl-max">
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -703,14 +742,15 @@
                         </div>
 
                         <div class="ai-upload-panel">
-                            <div class="ai-section-title">📤 深圳随手拍材料包与半自动提交（提交前由你确认）</div>
+                            <div id="szUploadPanelTitle" class="ai-section-title">📤 深圳随手拍材料包与半自动提交（提交前由你确认）</div>
                             <div class="ai-action-buttons">
+                                <button id="szMasExportDirBtn" class="ai-btn primary" type="button" style="display: none;">💾 选择文件夹保存全套材料（原片+3图+文案）</button>
                                 <a id="szDownloadZipBtn" class="ai-btn primary" href="#" download>📦 下载举报材料包 (.zip)</a>
                                 <button id="szOpenFinderBtn" class="ai-btn secondary" type="button">📂 打开材料目录</button>
                                 <button id="szCopyTextBtn" class="ai-btn secondary" type="button">📋 复制举报文案</button>
                             </div>
 
-                            <div class="ai-action-buttons" style="margin-top: 8px;">
+                            <div id="szDirectAutomationRow" class="ai-action-buttons" style="margin-top: 8px;">
                                 <button id="szToggleCuBtn" class="ai-btn computer-use" type="button">🤖 Computer Use 自动填表并上传</button>
                                 <button id="szWeChatAssistBtn" class="ai-btn wechat" type="button">💬 微信辅助 / 打开目录</button>
                                 <button id="szToggleWebAssistBtn" class="ai-btn secondary" type="button">🌐 指定网页/H5 填表</button>
@@ -807,8 +847,8 @@
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/zh.js"></script>
+    <script src="vendor/flatpickr.min.js"></script>
+    <script src="vendor/flatpickr-zh.js"></script>
     <script src="vendor/protobuf.min.js"></script>
     <script src="dashcam-mp4.js"></script>
     <script src="script.js"></script>

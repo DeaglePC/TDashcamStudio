@@ -47,6 +47,11 @@
       "../server.js": "ai-server/server.js",
       "../server/*": "ai-server/server/"
     },
+    "macOS": {
+      "entitlements": "Entitlements.direct.plist",
+      "hardenedRuntime": true,
+      "minimumSystemVersion": "12.0"
+    },
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",

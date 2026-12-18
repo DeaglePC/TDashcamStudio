@@ -1,0 +1,184 @@
+name: Build Mac App Store Edition (Sandbox)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number without leading v (e.g. 1.1.24). Leave blank to use package.json version.'
+        required: false
+        default: ''
+      upload_to_app_store:
+        description: 'Upload signed .pkg directly to App Store Connect (requires MAS_ASC_* secrets)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-mas:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: get_version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building Mac App Store Edition version: $VERSION"
+
+      - name: Update version in tauri.conf.json
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = 'src-tauri/tauri.conf.json';
+            const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            cfg.version = '${{ steps.get_version.outputs.VERSION }}';
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+          "
+
+      - name: Download FFmpeg binaries for Universal macOS (ARM64 + x64)
+        shell: bash
+        env:
+          MAS_FFMPEG_ARM64_URL: ${{ vars.MAS_FFMPEG_ARM64_URL }}
+          MAS_FFMPEG_X64_URL: ${{ vars.MAS_FFMPEG_X64_URL }}
+        run: |
+          mkdir -p src-tauri/binaries
+          ARM_URL="${MAS_FFMPEG_ARM64_URL:-https://www.osxexperts.net/ffmpeg7arm.zip}"
+          X64_URL="${MAS_FFMPEG_X64_URL:-https://www.osxexperts.net/ffmpeg7intel.zip}"
+
+          curl -fsSL "$ARM_URL" -o ffmpeg-arm.zip
+          unzip -o ffmpeg-arm.zip -d tmp-arm
+          find tmp-arm -name ffmpeg -type f -exec cp {} src-tauri/binaries/ffmpeg-aarch64-apple-darwin \;
+
+          curl -fsSL "$X64_URL" -o ffmpeg-x64.zip
+          unzip -o ffmpeg-x64.zip -d tmp-x64
+          find tmp-x64 -name ffmpeg -type f -exec cp {} src-tauri/binaries/ffmpeg-x86_64-apple-darwin \;
+
+          chmod +x src-tauri/binaries/ffmpeg-*
+          rm -rf tmp-arm tmp-x64 ffmpeg-arm.zip ffmpeg-x64.zip
+          ls -lh src-tauri/binaries/
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust stable + Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install npm dependencies
+        run: npm install
+
+      # Note: Intentionally skips inject-umami.js for Mac App Store privacy & Guideline 2.5.2 compliance
+      - name: Build Universal MAS .app bundle (--features mas)
+        run: |
+          npx tauri build \
+            --target universal-apple-darwin \
+            --bundles app \
+            --config src-tauri/tauri.mas.conf.json \
+            -- --features mas
+
+      - name: Locate built .app bundle
+        id: locate_app
+        shell: bash
+        run: |
+          APP_PATH="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
+          if [[ -z "$APP_PATH" || ! -d "$APP_PATH" ]]; then
+            echo "Built MAS .app bundle not found!" >&2
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_OUTPUT"
+          echo "Located MAS app: $APP_PATH"
+
+      - name: Import Mac App Store certificates & sign .pkg (when secrets configured)
+        id: sign_mas
+        shell: bash
+        env:
+          MAS_APP_CERT_BASE64: ${{ secrets.MAS_APP_CERT_BASE64 }}
+          MAS_APP_CERT_PASSWORD: ${{ secrets.MAS_APP_CERT_PASSWORD }}
+          MAS_INSTALLER_CERT_BASE64: ${{ secrets.MAS_INSTALLER_CERT_BASE64 }}
+          MAS_INSTALLER_CERT_PASSWORD: ${{ secrets.MAS_INSTALLER_CERT_PASSWORD }}
+          MAS_PROVISION_PROFILE_BASE64: ${{ secrets.MAS_PROVISION_PROFILE_BASE64 }}
+          MAS_APP_IDENTITY: ${{ secrets.MAS_APP_IDENTITY }}
+          MAS_INSTALLER_IDENTITY: ${{ secrets.MAS_INSTALLER_IDENTITY }}
+          MAS_UPLOAD_ENABLED: ${{ github.event.inputs.upload_to_app_store || secrets.MAS_UPLOAD_ENABLED || 'false' }}
+          MAS_ASC_KEY_ID: ${{ secrets.MAS_ASC_KEY_ID }}
+          MAS_ASC_ISSUER_ID: ${{ secrets.MAS_ASC_ISSUER_ID }}
+          MAS_ASC_PRIVATE_KEY_BASE64: ${{ secrets.MAS_ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          VERSION="${{ steps.get_version.outputs.VERSION }}"
+          APP_PATH="${{ steps.locate_app.outputs.APP_PATH }}"
+          OUT_PKG="dist-mas/TDashcamStudio-MAS-v${VERSION}.pkg"
+          mkdir -p dist-mas
+
+          if [[ -n "$MAS_APP_CERT_BASE64" && -n "$MAS_INSTALLER_CERT_BASE64" && -n "$MAS_APP_IDENTITY" && -n "$MAS_INSTALLER_IDENTITY" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/mas-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            echo "$MAS_APP_CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/mas_app.p12"
+            echo "$MAS_INSTALLER_CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/mas_installer.p12"
+
+            security import "$RUNNER_TEMP/mas_app.p12" -P "$MAS_APP_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security import "$RUNNER_TEMP/mas_installer.p12" -P "$MAS_INSTALLER_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            if [[ -n "$MAS_PROVISION_PROFILE_BASE64" ]]; then
+              echo "$MAS_PROVISION_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/mas.provisionprofile"
+              export MAS_PROVISION_PROFILE="$RUNNER_TEMP/mas.provisionprofile"
+            fi
+
+            if [[ -n "$MAS_ASC_PRIVATE_KEY_BASE64" ]]; then
+              echo "$MAS_ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+              export MAS_ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            fi
+
+            ./scripts/package-mas.sh "$APP_PATH" "$OUT_PKG"
+            echo "SIGNED=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::MAS signing secrets not configured yet. Producing unsigned Universal MAS .app artifact for inspection."
+            ./scripts/package-mas.sh "$APP_PATH" "$OUT_PKG"
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-mas/TDashcamStudio-MAS-v${VERSION}-unsigned.app.zip"
+            echo "SIGNED=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload MAS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TDashcamStudio-MAS-v${{ steps.get_version.outputs.VERSION }}
+          path: dist-mas/*
+          if-no-files-found: error
+
+      - name: Write Build Summary
+        shell: bash
+        run: |
+          {
+            echo "### Mac App Store Edition (v${{ steps.get_version.outputs.VERSION }})"
+            if [[ "${{ steps.sign_mas.outputs.SIGNED }}" == "true" ]]; then
+              echo "- ✅ Signed Universal MAS \`.pkg\` generated with App Sandbox entitlements."
+            else
+              echo "- ⚠️ Unsigned Universal MAS \`.app\` built and verified (App Sandbox ready)."
+              echo "- Configure \`MAS_APP_CERT_BASE64\`, \`MAS_INSTALLER_CERT_BASE64\`, \`MAS_PROVISION_PROFILE_BASE64\`, \`MAS_APP_IDENTITY\`, and \`MAS_INSTALLER_IDENTITY\` in GitHub Secrets to emit a signed App Store \`.pkg\`. See \`doc/MAC_APP_STORE_RELEASE.md\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

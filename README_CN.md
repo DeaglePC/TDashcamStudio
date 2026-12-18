@@ -85,7 +85,7 @@
     - 每条违章自动生成独立目录（`~/TDashcamStudio-Reports/`）与 `.zip` 材料包（含原片 MP4 + 3 张原图 + `深圳随手拍填写信息.txt`）。
     - 内置 **🤖 Computer Use 自动填表并上传**（支持 macOS 与 Windows，优先 `agent-desktop`，未安装时自动回退系统原生驱动），自动填入车牌/时间/地点/经过并在文件弹窗中自动选中原片 MP4 与 3 张原图上传；遇登录或验证码自动暂停，**硬性拦截最终「提交」按钮**，由你确认后手动提交。
     - 同时支持 **局域网手机扫码极速传图页**（手机同 Wi-Fi 扫码保存原片与 3 图到相册提交「随手e拍」）和 **自定义网页/H5（Chrome CDP）半自动填表**。
-    - 桌面端（打 `v*` 标签由 `.github/workflows/build.yml` 自动构建 macOS `.dmg` 与 Windows `.exe`/`.msi`）启动时会自动拉起内置 AI 伴生服务（需本机具备 Node.js 18+ 及任一 CLI）；也可在仓库目录直接运行 `npm start` 在浏览器使用。
+    - **双渠道自动编译**：推送 `v*` 标签（如 `git tag v1.1.24 && git push origin v1.1.24`）将同时自动触发 **直装完整版**（`.github/workflows/build.yml`，macOS/Windows/Linux）与 **Mac App Store 沙箱合规版**（`.github/workflows/build-mas.yml`，支持 HTTP 视觉 API 与离线直截）。详见 [Mac App Store 上架与双渠道构建指南](doc/MAC_APP_STORE_RELEASE.md)。
 
 ### 🎨 现代化用户界面
 *   **双主题模式**: 完美适配浅色和深色模式，支持跟随系统自动切换。

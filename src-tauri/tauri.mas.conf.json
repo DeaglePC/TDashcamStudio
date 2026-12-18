@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "targets": ["app"],
+    "category": "public.app-category.utilities",
+    "resources": null,
+    "macOS": {
+      "entitlements": "Entitlements.mas.plist",
+      "hardenedRuntime": true,
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}

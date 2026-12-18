@@ -4,8 +4,11 @@ class ViolationReportAssistant {
     constructor(viewer) {
         this.viewer = viewer;
         this.apiBase = '';
+        this.edition = 'direct'; // 'direct' | 'mas'
+        this.editionInfo = null;
         this.tauriServerError = null;
         this.health = null;
+        this.masAbortController = null;
         this.serverOnline = false;
         this.currentJob = null;
         this.selectedViolationId = null;
@@ -36,6 +39,12 @@ class ViolationReportAssistant {
             rangeEndClock: document.getElementById('aiRangeEndClock'),
             rangeDurationDisplay: document.getElementById('aiRangeDurationDisplay'),
             providerCards: document.getElementById('aiProviderCards'),
+            directProviderSection: document.getElementById('aiDirectProviderSection'),
+            masApiSection: document.getElementById('aiMasApiSection'),
+            masHttpFields: document.getElementById('aiMasHttpFields'),
+            masApiBaseUrl: document.getElementById('masApiBaseUrl'),
+            masApiKey: document.getElementById('masApiKey'),
+            masApiModel: document.getElementById('masApiModel'),
             modelOverride: document.getElementById('aiModelOverride'),
             camFront: document.getElementById('aiCamFront'),
             camBack: document.getElementById('aiCamBack'),
@@ -84,6 +93,9 @@ class ViolationReportAssistant {
             szDescription: document.getElementById('szDescription'),
             szSaveFormBtn: document.getElementById('szSaveFormBtn'),
             szSaveStatus: document.getElementById('szSaveStatus'),
+            szUploadPanelTitle: document.getElementById('szUploadPanelTitle'),
+            szMasExportDirBtn: document.getElementById('szMasExportDirBtn'),
+            szDirectAutomationRow: document.getElementById('szDirectAutomationRow'),
             szDownloadZipBtn: document.getElementById('szDownloadZipBtn'),
             szOpenFinderBtn: document.getElementById('szOpenFinderBtn'),
             szCopyTextBtn: document.getElementById('szCopyTextBtn'),
@@ -159,7 +171,16 @@ class ViolationReportAssistant {
         this.dom.szSaveFormBtn?.addEventListener('click', () => this.saveCurrentViolationForm());
 
         this.dom.szOpenFinderBtn?.addEventListener('click', () => this.openCurrentFolder());
+        this.dom.szMasExportDirBtn?.addEventListener('click', () => this.exportMasBundleToSelectedFolder());
         this.dom.szCopyTextBtn?.addEventListener('click', () => this.copyCurrentReportText());
+
+        document.querySelectorAll('input[name="masMode"]').forEach((r) => {
+            r.addEventListener('change', () => {
+                if (this.dom.masHttpFields) {
+                    this.dom.masHttpFields.style.display = this.getSelectedMasMode() === 'http_api' ? 'block' : 'none';
+                }
+            });
+        });
         this.dom.szToggleCuBtn?.addEventListener('click', () => this.toggleComputerUsePanel());
         this.dom.szCuRefreshBtn?.addEventListener('click', () => this.refreshComputerUseStatus());
         this.dom.szCuStartBtn?.addEventListener('click', () => this.startComputerUse(false));
@@ -192,9 +213,92 @@ class ViolationReportAssistant {
         return `${this.apiBase}${relPath}`;
     }
 
+    getTauriInvoke() {
+        return window.__TAURI__?.core?.invoke || window.__TAURI__?.tauri?.invoke || null;
+    }
+
+    toPreviewUrl(localPath) {
+        if (!localPath) return '';
+        const convert = window.__TAURI__?.core?.convertFileSrc || window.__TAURI__?.tauri?.convertFileSrc;
+        return typeof convert === 'function' ? convert(localPath) : localPath;
+    }
+
+    getSelectedMasMode() {
+        const checked = document.querySelector('input[name="masMode"]:checked');
+        return checked ? checked.value : 'http_api';
+    }
+
+    getDefaultViolationTypes() {
+        return [
+            '实线变道/压实线行驶',
+            '加塞/穿插等候车辆',
+            '违反交通信号灯通行（闯红灯）',
+            '不按导向车道行驶',
+            '违法占用应急车道',
+            '违法占用公交专用道',
+            '逆向行驶',
+            '违法停车',
+            '违规掉头/转弯',
+            '未礼让行人',
+            '压导流线行驶',
+            '车窗抛物',
+            '其他交通违法行为'
+        ];
+    }
+
+    applyEditionUI() {
+        const isMas = this.edition === 'mas';
+        if (this.dom.directProviderSection) this.dom.directProviderSection.style.display = isMas ? 'none' : 'block';
+        if (this.dom.masApiSection) this.dom.masApiSection.style.display = isMas ? 'block' : 'none';
+        if (this.dom.szDirectAutomationRow) this.dom.szDirectAutomationRow.style.display = isMas ? 'none' : 'flex';
+        if (this.dom.szMasExportDirBtn) this.dom.szMasExportDirBtn.style.display = isMas ? 'inline-flex' : 'none';
+        if (this.dom.szOpenFinderBtn) this.dom.szOpenFinderBtn.style.display = isMas ? 'none' : 'inline-flex';
+        if (this.dom.szDownloadZipBtn && isMas) this.dom.szDownloadZipBtn.style.display = 'none';
+        if (this.dom.szUploadPanelTitle) {
+            this.dom.szUploadPanelTitle.textContent = isMas
+                ? '📤 深圳随手拍取证材料导出（App Store 沙箱安全版）'
+                : '📤 深圳随手拍材料包与半自动提交（提交前由你确认）';
+        }
+        if (isMas) {
+            // Restore saved MAS HTTP API config
+            try {
+                const saved = JSON.parse(localStorage.getItem('tdashcam_mas_ai_cfg') || '{}');
+                if (this.dom.masApiBaseUrl && !this.dom.masApiBaseUrl.value) {
+                    this.dom.masApiBaseUrl.value = saved.baseUrl || 'https://api.openai.com/v1';
+                }
+                if (this.dom.masApiKey && !this.dom.masApiKey.value) {
+                    this.dom.masApiKey.value = saved.apiKey || '';
+                }
+                if (this.dom.masApiModel && !this.dom.masApiModel.value) {
+                    this.dom.masApiModel.value = saved.model || 'gpt-4o-mini';
+                }
+            } catch {}
+            if (this.dom.szViolationType && this.dom.szViolationType.options.length === 0) {
+                this.dom.szViolationType.innerHTML = this.getDefaultViolationTypes()
+                    .map((t) => `<option value="${this.escapeHtml(t)}">${this.escapeHtml(t)}</option>`)
+                    .join('');
+            }
+        }
+    }
+
     async resolveApiBase() {
-        const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.tauri?.invoke;
+        const invoke = this.getTauriInvoke();
         if (typeof invoke === 'function') {
+            try {
+                const ed = await invoke('get_app_edition');
+                if (ed && ed.edition) {
+                    this.edition = ed.edition;
+                    this.editionInfo = ed;
+                }
+            } catch {}
+
+            this.applyEditionUI();
+            if (this.edition === 'mas') {
+                this.apiBase = '';
+                this.tauriServerError = null;
+                return '';
+            }
+
             try {
                 const info = await invoke('get_ai_server_info');
                 if (info?.url) {
@@ -207,12 +311,31 @@ class ViolationReportAssistant {
                 this.tauriServerError = e?.message || String(e);
             }
         }
+        this.applyEditionUI();
         this.apiBase = '';
         return this.apiBase;
     }
 
     async checkHealth() {
         await this.resolveApiBase();
+        if (this.edition === 'mas') {
+            this.serverOnline = Boolean(this.editionInfo?.bundled_ffmpeg);
+            if (this.dom.serverStatusBar) {
+                this.dom.serverStatusBar.className = `ai-server-status ${this.serverOnline ? 'online' : 'offline'}`;
+                this.dom.serverStatusBar.textContent = this.serverOnline
+                    ? 'Mac App Store 沙箱版 · 内置签名 FFmpeg 无损取证就绪（支持 HTTP 视觉 API 或离线直截）'
+                    : 'Mac App Store 沙箱版 · 未检测到内置 FFmpeg';
+            }
+            if (this.dom.offlineNotice) {
+                this.dom.offlineNotice.style.display = this.serverOnline ? 'none' : 'block';
+                this.dom.offlineNotice.textContent = '应用包内未找到内置 FFmpeg 组件，请重新安装应用。';
+            }
+            if (this.dom.startAnalysisBtn) {
+                this.dom.startAnalysisBtn.disabled = !this.serverOnline;
+            }
+            return;
+        }
+
         const maxAttempts = window.__TAURI__ ? 4 : 1;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             try {
@@ -480,6 +603,9 @@ class ViolationReportAssistant {
     }
 
     async startAnalysis() {
+        if (this.edition === 'mas') {
+            return this.startMasSandboxAnalysis();
+        }
         if (!this.serverOnline) {
             alert('本地服务未启动，请先在项目目录运行 node server.js');
             return;
@@ -740,6 +866,11 @@ class ViolationReportAssistant {
     }
 
     async cancelRunningJob() {
+        if (this.edition === 'mas') {
+            if (this.masAbortController) this.masAbortController.abort();
+            this.showView('config');
+            return;
+        }
         if (!this.currentJob?.jobId) return;
         this.dom.cancelJobBtn.disabled = true;
         this.appendLog('正在请求取消任务...');
@@ -908,6 +1039,24 @@ class ViolationReportAssistant {
             reporterPhone: this.dom.reporterPhone.value.trim()
         };
 
+        if (this.edition === 'mas') {
+            Object.assign(v, {
+                violationType: payload.violationType,
+                plateNumber: payload.plateNumber,
+                plateColor: payload.plateColor,
+                violationTime: payload.violationTime,
+                vehicleDescription: payload.vehicleDescription,
+                location: payload.location,
+                description: payload.description
+            });
+            v.reportText = this.buildClientReportText(v, payload.reporterName, payload.reporterPhone);
+            if (!silent) {
+                this.dom.szSaveStatus.textContent = '✓ 已更新举报信息（点击下方按钮保存到文件夹）';
+                this.renderResultsView();
+            }
+            return v;
+        }
+
         const resp = await fetch(
             this.apiUrl(`/api/jobs/${encodeURIComponent(this.currentJob.jobId)}/violations/${encodeURIComponent(v.violationId)}`),
             {
@@ -938,6 +1087,29 @@ class ViolationReportAssistant {
     async recaptureScreenshotFromPreview(violationId, shotIndex) {
         if (!this.currentJob) return;
         const offsetInClipSec = Number(this.dom.clipPreviewVideo?.currentTime || 0);
+        if (this.edition === 'mas') {
+            const v = this.getActiveViolation();
+            const invoke = this.getTauriInvoke();
+            const targetShot = v?.screenshots?.find((s) => s.index === shotIndex);
+            if (!v || !targetShot || !invoke) return;
+            try {
+                const res = await invoke('mas_extract_original_screenshot', {
+                    sourcePath: v.clip.localPath,
+                    timestampSec: offsetInClipSec,
+                    outputPath: targetShot.localPath
+                });
+                targetShot.offsetInClipSec = Number(offsetInClipSec.toFixed(2));
+                targetShot.timestampSec = Number((v.clipStartSec + offsetInClipSec).toFixed(2));
+                targetShot.width = res.width;
+                targetShot.height = res.height;
+                targetShot.url = `${this.toPreviewUrl(res.output_path)}?v=${Date.now()}`;
+                this.renderViolationDetail(v);
+                this.showAssistFeedback(`已用原片 ${offsetInClipSec.toFixed(2)}s 处的原始高清帧替换「图${shotIndex}」。`, 'info');
+            } catch (err) {
+                alert(`替换截图失败：${err}`);
+            }
+            return;
+        }
         try {
             const resp = await fetch(
                 this.apiUrl(`/api/jobs/${encodeURIComponent(this.currentJob.jobId)}/violations/${encodeURIComponent(violationId)}/recapture`),
@@ -965,6 +1137,31 @@ class ViolationReportAssistant {
         const durationSec = Math.min(15, Math.max(10, Number(this.dom.recutDurInput.value) || 12.5));
         this.dom.recutBtn.disabled = true;
         this.dom.recutBtn.textContent = '截取中...';
+
+        if (this.edition === 'mas') {
+            try {
+                const invoke = this.getTauriInvoke();
+                const res = await invoke('mas_cut_lossless_clip', {
+                    mergedPath: v.sourceMergedPath,
+                    startSec: clipStartSec,
+                    endSec: clipStartSec + durationSec,
+                    outputPath: v.clip.localPath
+                });
+                v.clipStartSec = res.requested_start;
+                v.clipEndSec = Number((res.requested_start + res.actual_duration).toFixed(2));
+                v.clip.duration = res.actual_duration;
+                v.clip.sizeBytes = res.size_bytes;
+                v.clip.url = this.toPreviewUrl(res.output_path);
+                this.renderViolationDetail(v);
+                this.showAssistFeedback(`已重新无损截取原片（实际时长 ${res.actual_duration} 秒，保持原片无处理）。`, 'info');
+            } catch (err) {
+                alert(`重新截取失败：${err}`);
+            } finally {
+                this.dom.recutBtn.disabled = false;
+                this.dom.recutBtn.textContent = '重新无损截取';
+            }
+            return;
+        }
 
         try {
             const resp = await fetch(
@@ -1000,6 +1197,28 @@ class ViolationReportAssistant {
         );
         if (input === null) return;
         const centerSec = Math.max(0, Number(input) || defaultCenter);
+
+        if (this.edition === 'mas') {
+            try {
+                const v = await this.buildMasViolationRecord(cam, {
+                    clip_start_sec: Math.max(0, centerSec - 6.25),
+                    clip_end_sec: centerSec + 6.25,
+                    violation_type: this.getDefaultViolationTypes()[0],
+                    plate_number: '',
+                    plate_color: '蓝牌',
+                    vehicle_description: '',
+                    description: '行车记录仪拍摄到前方车辆存在交通违法行为，请核查处理。',
+                    review_notes: '手动无损截取的原片与 3 张全分辨率原图，请核对车牌与地点后导出。',
+                    screenshots: []
+                });
+                this.replaceViolationInJob(v);
+                this.selectedViolationId = v.violationId;
+                this.renderResultsView();
+            } catch (err) {
+                alert(`手动截取失败：${err}`);
+            }
+            return;
+        }
 
         try {
             const resp = await fetch(this.apiUrl(`/api/jobs/${encodeURIComponent(this.currentJob.jobId)}/manual-violation`), {
@@ -1331,6 +1550,319 @@ class ViolationReportAssistant {
             this.dom.lightbox.style.display = 'none';
             this.dom.lightboxImg.src = '';
         }, 200);
+    }
+
+    buildClientReportText(v, reporterName = '', reporterPhone = '') {
+        return [
+            '========== 深圳随手拍（随手e拍）举报材料 ==========',
+            `违法类型：${v.violationType || '其他交通违法行为'}`,
+            `违法车牌：${v.plateNumber || '（请核对画面后填写）'}`,
+            `号牌颜色：${v.plateColor || '未知'}`,
+            `车辆特征：${v.vehicleDescription || ''}`,
+            `违法时间：${v.violationTime || ''}`,
+            `违法地点：${v.location || ''}`,
+            `违法经过：${v.description || ''}`,
+            reporterName ? `举报人姓名：${reporterName}` : null,
+            reporterPhone ? `联系电话：${reporterPhone}` : null,
+            `原片视频：clip_original.mp4 (${v.clip?.duration || 0}秒，原始无处理)`,
+            '高清原图：shot_1_context.jpg, shot_2_violation.jpg, shot_3_plate.jpg',
+            '===================================================='
+        ].filter(Boolean).join('\n');
+    }
+
+    async buildMasViolationRecord(cam, spec) {
+        const invoke = this.getTauriInvoke();
+        const mergedInfo = this.currentJob.masMergedByCamera[cam];
+        if (!mergedInfo) throw new Error(`摄像头 ${cam} 没有已拼接的原片`);
+
+        const nextIndex = (this.currentJob.violations?.length || 0) + 1;
+        const violationId = `v${String(nextIndex).padStart(2, '0')}`;
+        const vDir = `${mergedInfo.work_dir}/${violationId}`;
+        const clipRes = await invoke('mas_cut_lossless_clip', {
+            mergedPath: mergedInfo.merged_path,
+            startSec: Number(spec.clip_start_sec) || 0,
+            endSec: Number(spec.clip_end_sec) || 12.5,
+            outputPath: `${vDir}/clip_original.mp4`
+        });
+
+        const cStart = clipRes.requested_start;
+        const cEnd = Math.min(mergedInfo.duration, cStart + clipRes.actual_duration);
+        const span = Math.max(1, cEnd - cStart);
+        const rawShots = Array.isArray(spec.screenshots) && spec.screenshots.length === 3
+            ? spec.screenshots
+            : [
+                { timestamp_sec: cStart + span * 0.2, role: '违法前/标线参照', note: '' },
+                { timestamp_sec: cStart + span * 0.5, role: '违法瞬间', note: '' },
+                { timestamp_sec: cStart + span * 0.8, role: '清晰车牌/位移', note: '' }
+            ];
+        const shotFileNames = ['shot_1_context.jpg', 'shot_2_violation.jpg', 'shot_3_plate.jpg'];
+        const screenshots = [];
+
+        for (let i = 0; i < 3; i++) {
+            const ts = Math.max(cStart + 0.1, Math.min(cEnd - 0.1, Number(rawShots[i]?.timestamp_sec) || (cStart + span * (0.2 + i * 0.3))));
+            const shotRes = await invoke('mas_extract_original_screenshot', {
+                sourcePath: mergedInfo.merged_path,
+                timestampSec: ts,
+                outputPath: `${vDir}/${shotFileNames[i]}`
+            });
+            const d = new Date(this.currentJob.mergedBaseEpochMs + shotRes.timestamp_sec * 1000);
+            const pad = (n) => String(n).padStart(2, '0');
+            const wallClock = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            screenshots.push({
+                index: i + 1,
+                fileName: shotFileNames[i],
+                localPath: shotRes.output_path,
+                timestampSec: shotRes.timestamp_sec,
+                offsetInClipSec: Number(Math.max(0, shotRes.timestamp_sec - cStart).toFixed(2)),
+                wallClock,
+                role: rawShots[i]?.role || `关键图 ${i + 1}`,
+                note: rawShots[i]?.note || '',
+                width: shotRes.width,
+                height: shotRes.height,
+                sizeBytes: shotRes.size_bytes,
+                url: `${this.toPreviewUrl(shotRes.output_path)}?v=${Date.now()}`
+            });
+        }
+
+        const event = this.viewer.currentEvent;
+        const defaultLoc = [event?.city, event?.street].filter(Boolean).join(' ');
+        const v = {
+            violationId,
+            index: nextIndex,
+            camera: cam,
+            cameraLabel: cam,
+            confidence: spec.confidence || 'medium',
+            violationType: spec.violation_type || this.getDefaultViolationTypes()[0],
+            plateNumber: String(spec.plate_number || '').trim().toUpperCase(),
+            plateColor: spec.plate_color || '蓝牌',
+            vehicleDescription: String(spec.vehicle_description || '').trim(),
+            violationTime: screenshots[1]?.wallClock || '',
+            location: defaultLoc,
+            description: String(spec.description || '').trim(),
+            reviewNotes: String(spec.review_notes || '').trim(),
+            clipStartSec: cStart,
+            clipEndSec: cEnd,
+            sourceMergedPath: mergedInfo.merged_path,
+            clip: {
+                fileName: 'clip_original.mp4',
+                localPath: clipRes.output_path,
+                duration: clipRes.actual_duration,
+                width: clipRes.width,
+                height: clipRes.height,
+                codec: clipRes.codec,
+                sizeBytes: clipRes.size_bytes,
+                losslessOriginal: true,
+                url: this.toPreviewUrl(clipRes.output_path)
+            },
+            screenshots,
+            mobileUrl: ''
+        };
+        v.reportText = this.buildClientReportText(v, this.dom.reporterName?.value?.trim(), this.dom.reporterPhone?.value?.trim());
+        return v;
+    }
+
+    async callMasHttpVisionApi(frames, baseUrl, apiKey, model, customPrompt, signal) {
+        const endpoint = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
+        const frameMap = frames.map((f, i) => `图#${i + 1}: t=${f.timestamp_sec.toFixed(2)}s`).join(', ');
+        const prompt = `你是深圳交通违法取证分析专家。按时间顺序给出特斯拉行车记录仪画面（${frameMap}）。
+请识别画面中其他机动车是否存在明确交通违法（如实线变道、加塞、闯红灯、占应急/公交道、逆行、违停等）。
+严格返回 JSON 对象（不要 markdown 代码块），格式：
+{"violations":[{"violation_type":"...","plate_number":"清晰车牌或空串","plate_color":"蓝牌|绿牌|黄牌|黑牌|白牌|未知","vehicle_description":"...","clip_start_sec":0,"clip_end_sec":12.5,"screenshots":[{"timestamp_sec":2,"role":"违法前参照","note":""},{"timestamp_sec":6,"role":"违法瞬间","note":""},{"timestamp_sec":10,"role":"清晰车牌","note":""}],"description":"客观简明经过","review_notes":"复核提示"}]}
+若无明显违法，返回 {"violations":[]}。clip_end_sec - clip_start_sec 必须在 10 到 15 秒之间。严禁编造车牌号。${customPrompt ? `\n补充提示：${customPrompt}` : ''}`;
+
+        const content = [{ type: 'text', text: prompt }];
+        for (const f of frames) {
+            content.push({
+                type: 'image_url',
+                image_url: { url: `data:image/jpeg;base64,${f.base64_jpeg}` }
+            });
+        }
+
+        const headers = { 'Content-Type': 'application/json' };
+        if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+        const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            signal,
+            body: JSON.stringify({
+                model,
+                temperature: 0.1,
+                messages: [{ role: 'user', content }]
+            })
+        });
+        if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            throw new Error(`HTTP 视觉 API 返回 ${resp.status}: ${errText.slice(0, 200)}`);
+        }
+        const data = await resp.json();
+        const raw = data?.choices?.[0]?.message?.content || '';
+        const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+        const parsed = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1));
+        return Array.isArray(parsed?.violations) ? parsed.violations : [];
+    }
+
+    async startMasSandboxAnalysis() {
+        const invoke = this.getTauriInvoke();
+        const event = this.viewer.currentEvent;
+        if (!invoke || !event) return;
+
+        const cameras = this.getSelectedCameras();
+        if (cameras.length === 0) {
+            alert('请至少勾选一个摄像头');
+            return;
+        }
+
+        const mode = this.getSelectedMasMode();
+        const baseUrl = (this.dom.masApiBaseUrl?.value || '').trim();
+        const apiKey = (this.dom.masApiKey?.value || '').trim();
+        const model = (this.dom.masApiModel?.value || '').trim() || 'gpt-4o-mini';
+        const customPrompt = (this.dom.customPrompt?.value || '').trim();
+
+        if (mode === 'http_api') {
+            if (!/^https?:\/\//i.test(baseUrl)) {
+                alert('请先填写有效的 API Base URL（例如 https://api.openai.com/v1 或本地 Ollama 地址），或切换为「直接无损提取原片」。');
+                return;
+            }
+            localStorage.setItem('tdashcam_mas_ai_cfg', JSON.stringify({ baseUrl, apiKey, model }));
+        }
+
+        const totalDuration = this.viewer.continuousPlayer.getTotalDuration() || 60;
+        const rangeStart = Math.max(0, Math.min(totalDuration - 1, Number(this.dom.rangeStartInput.value) || 0));
+        const rangeEnd = Math.max(rangeStart + 1, Math.min(totalDuration, Number(this.dom.rangeEndInput.value) || totalDuration));
+        const padStart = Math.max(0, rangeStart - 15);
+        const padEnd = Math.min(totalDuration, rangeEnd + 15);
+        const segmentStarts = event.segmentStartTimes || [];
+        const segmentDurs = event.segmentDurations || [];
+
+        const selectedSegIndices = [];
+        for (let i = 0; i < event.segments.length; i++) {
+            const sStart = segmentStarts[i] ?? (i * 60);
+            const sEnd = sStart + (segmentDurs[i] || 60);
+            if (sEnd > padStart && sStart < padEnd) selectedSegIndices.push(i);
+        }
+        if (selectedSegIndices.length === 0) {
+            alert('选定时间范围内没有视频片段');
+            return;
+        }
+
+        const firstSegIdx = selectedSegIndices[0];
+        const firstSegOffset = segmentStarts[firstSegIdx] ?? (firstSegIdx * 60);
+        const mergedBaseEpochMs = this.parseExactSegmentEpochMs(event.segments[firstSegIdx]);
+        const rangeStartInMerged = Math.max(0, rangeStart - firstSegOffset);
+        const rangeEndInMerged = Math.max(rangeStartInMerged + 1, rangeEnd - firstSegOffset);
+
+        this.masAbortController = new AbortController();
+        this.showView('progress');
+        this.resetProgressUI();
+        this.currentJob = {
+            jobId: `mas_${Date.now()}`,
+            status: 'running',
+            cameras,
+            rangeStartInMerged,
+            rangeEndInMerged,
+            mergedBaseEpochMs,
+            masMergedByCamera: {},
+            violations: []
+        };
+
+        try {
+            for (let cIdx = 0; cIdx < cameras.length; cIdx++) {
+                const cam = cameras[cIdx];
+                const paths = selectedSegIndices
+                    .map((idx) => event.segments[idx]?.files?.[cam]?.path)
+                    .filter(Boolean);
+                if (paths.length === 0) continue;
+
+                this.setProgress(10 + cIdx * 20, `正在使用内置签名 FFmpeg 无损拼接 ${cam} 摄像头原片...`);
+                const merged = await invoke('mas_prepare_merged_video', { filePaths: paths });
+                this.currentJob.masMergedByCamera[cam] = merged;
+
+                if (mode === 'direct_cut') {
+                    this.setProgress(65, `正在无损截取 10–15 秒原片（-c copy）与 3 张全分辨率原图...`);
+                    const center = (rangeStartInMerged + rangeEndInMerged) / 2;
+                    const v = await this.buildMasViolationRecord(cam, {
+                        clip_start_sec: Math.max(0, center - 6.25),
+                        clip_end_sec: Math.min(merged.duration, center + 6.25),
+                        violation_type: this.getDefaultViolationTypes()[0],
+                        plate_number: '',
+                        description: '行车记录仪拍摄到前方车辆交通违法行为，请核查处理。',
+                        review_notes: '已按选定时间区间无损提取原片与 3 张高清原图，请核对车牌号并按需替换更清晰的截图帧。',
+                        screenshots: []
+                    });
+                    this.currentJob.violations.push(v);
+                } else {
+                    const span = Math.max(1, rangeEndInMerged - rangeStartInMerged);
+                    const interval = Math.max(1.0, Number((span / 12).toFixed(2)));
+                    this.setProgress(35, `正在提取 ${cam} 分析帧（每 ${interval}s 一帧）...`);
+                    const frames = await invoke('mas_extract_frames', {
+                        mergedPath: merged.merged_path,
+                        startSec: rangeStartInMerged,
+                        endSec: rangeEndInMerged,
+                        intervalSec: interval,
+                        maxWidth: 960
+                    });
+                    this.setProgress(60, `正在通过 HTTP API (${model}) 分析 ${frames.length} 帧画面...`);
+                    const aiViolations = await this.callMasHttpVisionApi(
+                        frames, baseUrl, apiKey, model, customPrompt, this.masAbortController.signal
+                    );
+                    for (const item of aiViolations) {
+                        this.setProgress(82, `发现违章（${item.violation_type || '交通违法'}），正在无损截取 10–15s 原片与 3 张原图...`);
+                        const v = await this.buildMasViolationRecord(cam, item);
+                        this.currentJob.violations.push(v);
+                    }
+                }
+            }
+
+            this.setProgress(100, '处理完成！');
+            this.currentJob.status = 'completed';
+            this.onJobCompleted(this.currentJob);
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                alert(`处理失败：${err?.message || err}`);
+            }
+            this.showView('config');
+        }
+    }
+
+    async exportMasBundleToSelectedFolder() {
+        const v = await this.saveCurrentViolationForm(true).catch(() => this.getActiveViolation());
+        const invoke = this.getTauriInvoke();
+        const dialog = window.__TAURI__?.dialog;
+        if (!v || !invoke || !dialog?.open) {
+            alert('当前环境不支持原生文件夹选择框');
+            return;
+        }
+        try {
+            const selectedDir = await dialog.open({
+                directory: true,
+                multiple: false,
+                title: '选择保存深圳随手拍举报材料的文件夹'
+            });
+            if (!selectedDir) return;
+            const folderName = `深圳随手拍_${v.violationId}_${(v.plateNumber || '未识别车牌').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '')}`;
+            const destDir = `${selectedDir}/${folderName}`;
+            const reportJson = JSON.stringify({
+                platform: '深圳交警随手拍（随手e拍）',
+                violationType: v.violationType,
+                plateNumber: v.plateNumber,
+                plateColor: v.plateColor,
+                vehicleDescription: v.vehicleDescription,
+                violationTime: v.violationTime,
+                location: v.location,
+                description: v.description
+            }, null, 2);
+            const savedPath = await invoke('mas_export_bundle_to_dir', {
+                clipPath: v.clip.localPath,
+                shotPaths: (v.screenshots || []).map((s) => s.localPath),
+                reportText: v.reportText || '',
+                reportJson,
+                destDir
+            });
+            this.showAssistFeedback(`已将 10–15 秒无损原片、3 张全分辨率原图与填写文案保存到：${savedPath}`, 'success');
+        } catch (err) {
+            this.showAssistFeedback(`保存失败：${err?.message || err}`, 'warning');
+        }
     }
 
     escapeHtml(str) {
