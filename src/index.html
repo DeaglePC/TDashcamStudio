@@ -7,6 +7,7 @@
     <link rel="icon" href="logo.png" type="image/png">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
 <body>
     <div class="container">
@@ -319,6 +320,9 @@
                                         <path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                                     </svg>
                                 </button>
+                                <button id="aiAnalyzeBtn" class="control-btn ai-analyze-btn" title="AI 违章识别与深圳随手拍举报" disabled>
+                                    <span class="ai-analyze-badge">AI违章</span>
+                                </button>
                                 <div id="speedControl" class="speed-control">
                                     <button id="speedBtn" class="control-btn speed-btn">1x</button>
                                     <div class="speed-options">
@@ -403,6 +407,7 @@
             </div>
             <div class="modal-buttons">
                 <button id="startClipBtn" class="map-btn gaode">开始导出</button>
+                <button id="openAiFromClipBtn" class="map-btn ai-modal-shortcut">AI 违章分析</button>
                 <button id="cancelClipBtn" class="map-btn" style="background-color: #6c757d;">取消</button>
             </div>
             <button id="closeClipModalBtn" class="close-modal-btn">&times;</button>
@@ -478,10 +483,335 @@
     </div>
 
 
+    <!-- AI Violation Analysis & Shenzhen Suishoupai Modal -->
+    <div id="aiViolationModal" class="modal-overlay" style="display: none;">
+        <div class="modal-content ai-violation-modal">
+            <div class="ai-modal-header">
+                <div>
+                    <h4 id="aiModalTitle">🚨 AI 违章识别与深圳随手拍举报</h4>
+                    <div id="aiServerStatusBar" class="ai-server-status">正在检测本地服务与 CLI 环境...</div>
+                </div>
+                <button id="closeAiModalBtn" class="close-modal-btn">&times;</button>
+            </div>
+
+            <!-- View 1: Configuration -->
+            <div id="aiConfigView" class="ai-view">
+                <div class="ai-range-card">
+                    <div class="ai-range-head">
+                        <strong>选定分析时间范围</strong>
+                        <button id="aiPickRangeOnTimelineBtn" class="ai-link-btn" type="button">回到时间轴拖动范围</button>
+                    </div>
+                    <div class="ai-range-grid">
+                        <div class="ai-field">
+                            <label for="aiRangeStartInput">起始秒数 (秒)</label>
+                            <input type="number" id="aiRangeStartInput" min="0" step="1" value="0">
+                            <span id="aiRangeStartClock" class="ai-hint">--:--:--</span>
+                        </div>
+                        <div class="ai-field">
+                            <label for="aiRangeEndInput">结束秒数 (秒)</label>
+                            <input type="number" id="aiRangeEndInput" min="1" step="1" value="60">
+                            <span id="aiRangeEndClock" class="ai-hint">--:--:--</span>
+                        </div>
+                        <div class="ai-field">
+                            <label>区间总时长</label>
+                            <div id="aiRangeDurationDisplay" class="ai-duration-pill">00:00</div>
+                            <span class="ai-hint">建议 15 秒 ~ 5 分钟</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ai-config-grid">
+                    <div class="ai-section-box">
+                        <div class="ai-section-title">1. 选择本地大模型 CLI</div>
+                        <div id="aiProviderCards" class="ai-provider-cards">
+                            <label class="ai-provider-card" data-provider="codex">
+                                <input type="radio" name="aiProvider" value="codex" checked>
+                                <div class="ai-provider-meta">
+                                    <div class="ai-provider-name">Codex CLI</div>
+                                    <div class="ai-provider-status" data-status-for="codex">检测中...</div>
+                                </div>
+                            </label>
+                            <label class="ai-provider-card" data-provider="agy">
+                                <input type="radio" name="aiProvider" value="agy">
+                                <div class="ai-provider-meta">
+                                    <div class="ai-provider-name">AGY CLI</div>
+                                    <div class="ai-provider-status" data-status-for="agy">检测中...</div>
+                                </div>
+                            </label>
+                            <label class="ai-provider-card" data-provider="claude">
+                                <input type="radio" name="aiProvider" value="claude">
+                                <div class="ai-provider-meta">
+                                    <div class="ai-provider-name">Claude Code CLI</div>
+                                    <div class="ai-provider-status" data-status-for="claude">检测中...</div>
+                                </div>
+                            </label>
+                        </div>
+                        <div class="ai-inline-field">
+                            <label for="aiModelOverride">指定模型（可选，留空用 CLI 默认模型）</label>
+                            <input type="text" id="aiModelOverride" placeholder="如：gpt-5.4 / gemini-4-neon-high / sonnet">
+                        </div>
+                    </div>
+
+                    <div class="ai-section-box">
+                        <div class="ai-section-title">2. 扫描摄像头与取证规格</div>
+                        <div class="camera-checkboxes ai-camera-checks">
+                            <label><input type="checkbox" id="aiCamFront" checked> <span>前 (默认)</span></label>
+                            <label><input type="checkbox" id="aiCamBack"> <span>后</span></label>
+                            <label><input type="checkbox" id="aiCamLeft"> <span>左</span></label>
+                            <label><input type="checkbox" id="aiCamRight"> <span>右</span></label>
+                            <label id="aiCamLeftPillarWrap" style="display:none;"><input type="checkbox" id="aiCamLeftPillar"> <span>左柱</span></label>
+                            <label id="aiCamRightPillarWrap" style="display:none;"><input type="checkbox" id="aiCamRightPillar"> <span>右柱</span></label>
+                        </div>
+                        <div class="ai-spec-note">
+                            ✅ <strong>原片无损截取：</strong>每条违章自动截取 <strong>10–15 秒原始 MP4</strong>（<code>ffmpeg -c copy</code>，零转码、无水印、无后期图像修改）。<br>
+                            ✅ <strong>三张高清原图：</strong>自动精选 3 张全分辨率原图（违法前标线参照 + 违法瞬间 + 清晰车牌特写）。
+                        </div>
+                        <div class="ai-inline-field">
+                            <label for="aiCustomPrompt">补充识别提示（可选）</label>
+                            <input type="text" id="aiCustomPrompt" placeholder="例如：重点关注实线加塞的白色SUV / 占用公交车道">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ai-section-box ai-reporter-box">
+                    <div class="ai-section-title">3. 举报人默认信息（可选，仅保存在本机，用于填表与随手拍文案）</div>
+                    <div class="ai-two-col">
+                        <div class="ai-inline-field">
+                            <label for="aiReporterName">举报人姓名</label>
+                            <input type="text" id="aiReporterName" placeholder="选填">
+                        </div>
+                        <div class="ai-inline-field">
+                            <label for="aiReporterPhone">联系电话</label>
+                            <input type="text" id="aiReporterPhone" placeholder="选填（用于实名/进度通知）">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="aiOfflineNotice" class="ai-alert warning" style="display: none;"></div>
+
+                <div class="ai-footer-actions">
+                    <button id="aiStartAnalysisBtn" class="ai-btn primary" type="button">🚀 开始 AI 违章分析</button>
+                    <button id="aiCancelConfigBtn" class="ai-btn secondary" type="button">关闭</button>
+                </div>
+            </div>
+
+            <!-- View 2: Running Progress -->
+            <div id="aiProgressView" class="ai-view" style="display: none;">
+                <div class="ai-progress-card">
+                    <div class="ai-progress-header">
+                        <span id="aiProgressTitle">正在准备分析任务...</span>
+                        <span id="aiProgressPercent">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div id="aiProgressBarFill" class="progress-bar-fill"></div>
+                    </div>
+                    <div id="aiProgressMessage" class="ai-progress-message">初始化中...</div>
+                    <div id="aiProgressLogs" class="ai-progress-logs"></div>
+                </div>
+                <div class="ai-footer-actions">
+                    <button id="aiCancelJobBtn" class="ai-btn danger" type="button">停止分析</button>
+                </div>
+            </div>
+
+            <!-- View 3: Results Review & Shenzhen Suishoupai Submission -->
+            <div id="aiResultsView" class="ai-view" style="display: none;">
+                <div class="ai-results-topbar">
+                    <div id="aiViolationTabs" class="ai-violation-tabs"></div>
+                    <div class="ai-results-topbar-actions">
+                        <button id="aiManualExtractBtn" class="ai-btn subtle" type="button">+ 手动截取当前点为违章</button>
+                        <button id="aiBackToConfigBtn" class="ai-btn subtle" type="button">重新分析</button>
+                    </div>
+                </div>
+
+                <div id="aiNoViolationsBox" class="ai-empty-result" style="display: none;">
+                    <div class="ai-empty-icon">✅</div>
+                    <h5>选定时间范围内未检测到明显交通违法行为</h5>
+                    <p>如果你确认某秒确实存在违章，可以点击下方按钮直接按指定秒数无损截取 10-15 秒原片与 3 张原图，并自动生成深圳随手拍举报材料包。</p>
+                    <button id="aiManualExtractEmptyBtn" class="ai-btn primary" type="button">手动按当前范围截取违章材料</button>
+                </div>
+
+                <div id="aiViolationDetail" class="ai-detail-grid" style="display: none;">
+                    <div class="ai-evidence-col">
+                        <div class="ai-evidence-block">
+                            <div class="ai-block-head">
+                                <strong>1. 无损违章原片（10–15秒，保持原片无处理）</strong>
+                                <span id="aiClipSpecBadge" class="ai-spec-pill">--</span>
+                            </div>
+                            <video id="aiClipPreviewVideo" class="ai-clip-video" controls playsinline></video>
+                            <div class="ai-recut-bar">
+                                <label>起始(秒): <input type="number" id="aiRecutStartInput" step="0.5" min="0"></label>
+                                <label>时长(10-15s): <input type="number" id="aiRecutDurInput" step="0.5" min="10" max="15" value="12.5"></label>
+                                <button id="aiRecutBtn" class="ai-btn subtle" type="button">重新无损截取</button>
+                                <a id="aiDownloadClipLink" class="ai-btn subtle" href="#" download>下载原片 MP4</a>
+                            </div>
+                        </div>
+
+                        <div class="ai-evidence-block">
+                            <div class="ai-block-head">
+                                <strong>2. 三张高清原图（点击放大，可按视频暂停帧即时替换）</strong>
+                            </div>
+                            <div id="aiScreenshotsGrid" class="ai-screenshots-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="ai-form-col">
+                        <div id="aiReviewNotesBanner" class="ai-alert info" style="display: none;"></div>
+                        <div class="ai-form-grid">
+                            <div class="ai-inline-field">
+                                <label for="szViolationType">违法类型（深圳随手拍分类）</label>
+                                <select id="szViolationType"></select>
+                            </div>
+                            <div class="ai-two-col">
+                                <div class="ai-inline-field">
+                                    <label for="szPlateNumber">违法车牌号</label>
+                                    <input type="text" id="szPlateNumber" class="ai-plate-input" placeholder="如：粤B12345">
+                                </div>
+                                <div class="ai-inline-field">
+                                    <label for="szPlateColor">号牌颜色</label>
+                                    <select id="szPlateColor">
+                                        <option value="蓝牌">蓝牌（小型汽车）</option>
+                                        <option value="绿牌">绿牌（新能源）</option>
+                                        <option value="黄牌">黄牌（大型车）</option>
+                                        <option value="黑牌">黑牌（粤港/涉外）</option>
+                                        <option value="白牌">白牌</option>
+                                        <option value="未知">未知</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="ai-two-col">
+                                <div class="ai-inline-field">
+                                    <label for="szViolationTime">违法时间</label>
+                                    <input type="text" id="szViolationTime" placeholder="YYYY-MM-DD HH:mm:ss">
+                                </div>
+                                <div class="ai-inline-field">
+                                    <label for="szVehicleDesc">车辆特征</label>
+                                    <input type="text" id="szVehicleDesc" placeholder="如：白色SUV">
+                                </div>
+                            </div>
+                            <div class="ai-inline-field">
+                                <label for="szLocation">违法地点（道路名称 / 方向 / 参照物）</label>
+                                <input type="text" id="szLocation" placeholder="如：深圳市南山区深南大道西往东方向...">
+                            </div>
+                            <div class="ai-inline-field">
+                                <label for="szDescription">违法经过描述</label>
+                                <textarea id="szDescription" rows="3" placeholder="简明描述违法车辆与过程"></textarea>
+                            </div>
+                            <div class="ai-form-save-row">
+                                <button id="szSaveFormBtn" class="ai-btn secondary" type="button">💾 保存修改并更新材料包</button>
+                                <span id="szSaveStatus" class="ai-save-hint"></span>
+                            </div>
+                        </div>
+
+                        <div class="ai-upload-panel">
+                            <div class="ai-section-title">📤 深圳随手拍材料包与半自动提交（提交前由你确认）</div>
+                            <div class="ai-action-buttons">
+                                <a id="szDownloadZipBtn" class="ai-btn primary" href="#" download>📦 下载举报材料包 (.zip)</a>
+                                <button id="szOpenFinderBtn" class="ai-btn secondary" type="button">📂 打开材料目录</button>
+                                <button id="szCopyTextBtn" class="ai-btn secondary" type="button">📋 复制举报文案</button>
+                            </div>
+
+                            <div class="ai-action-buttons" style="margin-top: 8px;">
+                                <button id="szToggleCuBtn" class="ai-btn computer-use" type="button">🤖 Computer Use 自动填表并上传</button>
+                                <button id="szWeChatAssistBtn" class="ai-btn wechat" type="button">💬 微信辅助 / 打开目录</button>
+                                <button id="szToggleWebAssistBtn" class="ai-btn secondary" type="button">🌐 指定网页/H5 填表</button>
+                                <button id="szToggleQrBtn" class="ai-btn secondary" type="button">📱 手机扫码传图</button>
+                            </div>
+
+                            <div id="szCuBox" class="ai-subpanel ai-cu-panel" style="display: none;">
+                                <div class="ai-cu-head">
+                                    <strong>🤖 Computer Use 自动填表并上传到「随手e拍」（支持 macOS / Windows）</strong>
+                                    <button id="szCuRefreshBtn" class="ai-mini-btn" type="button">🔄 刷新窗口列表</button>
+                                </div>
+                                <div id="szCuStatusLine" class="ai-cu-status">正在检测桌面驱动与系统权限...</div>
+                                <div class="ai-two-col" style="margin-top: 8px;">
+                                    <div class="ai-inline-field">
+                                        <label for="szCuWindowSelect">目标窗口（优先选择微信「随手e拍」或 iPhone 镜像）</label>
+                                        <select id="szCuWindowSelect"></select>
+                                    </div>
+                                    <div class="ai-two-col">
+                                        <div class="ai-inline-field">
+                                            <label for="szCuProviderSelect">视觉决策 CLI</label>
+                                            <select id="szCuProviderSelect">
+                                                <option value="codex">Codex CLI</option>
+                                                <option value="agy">AGY CLI</option>
+                                                <option value="claude">Claude CLI</option>
+                                            </select>
+                                        </div>
+                                        <div class="ai-inline-field">
+                                            <label for="szCuMaxSteps">最大步数</label>
+                                            <input type="number" id="szCuMaxSteps" value="18" min="4" max="30">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="ai-cu-safety-note">
+                                    🛡️ 自动完成表单填写与原片/3图文件选择；遇登录/验证码自动暂停，<strong>绝对不会自动点击最终「提交」按钮</strong>，停在提交前由你确认。
+                                </div>
+                                <div class="ai-action-buttons" style="margin-top: 8px;">
+                                    <button id="szCuStartBtn" class="ai-btn computer-use" type="button">🚀 启动自动填表并上传</button>
+                                    <button id="szCuResumeBtn" class="ai-btn primary" type="button" style="display: none;">▶️ 我已处理，继续自动填表</button>
+                                    <button id="szCuStopBtn" class="ai-btn danger" type="button" style="display: none;">⏹ 立即停止</button>
+                                </div>
+
+                                <div id="szCuLiveStage" class="ai-cu-stage" style="display: none;">
+                                    <div class="ai-cu-preview-col">
+                                        <div class="ai-cu-shot-box">
+                                            <img id="szCuLiveImg" src="" alt="Computer Use 实时窗口画面">
+                                            <div id="szCuClickMarker" class="ai-cu-click-marker" style="display: none;"></div>
+                                        </div>
+                                        <div id="szCuCompletedChips" class="ai-cu-chips"></div>
+                                    </div>
+                                    <div class="ai-cu-log-col">
+                                        <div id="szCuLiveStatusText" class="ai-cu-live-msg">准备中...</div>
+                                        <div id="szCuLogs" class="ai-cu-logs"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="szWebAssistBox" class="ai-subpanel" style="display: none;">
+                                <div class="ai-two-col">
+                                    <div class="ai-inline-field">
+                                        <label for="szPortalUrlInput">随手拍网页 / H5 地址</label>
+                                        <input type="url" id="szPortalUrlInput" placeholder="https://szjj.sz.gov.cn 或自定义举报页 URL">
+                                    </div>
+                                    <div class="ai-inline-field">
+                                        <label for="szCdpPortInput">Chrome 调试端口 (CDP)</label>
+                                        <input type="number" id="szCdpPortInput" value="9222" min="1024" max="65535">
+                                    </div>
+                                </div>
+                                <button id="szRunWebAssistBtn" class="ai-btn primary" type="button" style="width:100%;margin-top:8px;">打开页面并半自动填写表单 + 挂载原片与3图（停在提交前）</button>
+                            </div>
+
+                            <div id="szQrBox" class="ai-subpanel ai-qr-panel" style="display: none;">
+                                <div id="szQrCanvas" class="ai-qr-canvas"></div>
+                                <div class="ai-qr-info">
+                                    <strong>手机微信扫码极速提交（同 Wi-Fi 局域网直传）</strong>
+                                    <p>用手机相机/微信扫描二维码打开中转页，直接保存原片 MP4 与 3 张原图到手机相册，一键复制字段后切到微信「随手e拍」小程序提交。</p>
+                                    <a id="szMobileUrlLink" href="#" target="_blank" class="ai-mobile-url"></a>
+                                </div>
+                            </div>
+
+                            <div id="szAssistFeedback" class="ai-alert" style="display: none; margin-top: 10px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fullscreen Image Lightbox for Screenshot Inspection -->
+    <div id="aiImageLightbox" class="modal-overlay" style="display: none; z-index: 3000;">
+        <div class="ai-lightbox-content">
+            <img id="aiLightboxImg" src="" alt="高清截图放大预览">
+            <div id="aiLightboxCaption" class="ai-lightbox-caption"></div>
+            <button id="closeAiLightboxBtn" class="close-modal-btn" style="color:#fff;">&times;</button>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/zh.js"></script>
     <script src="vendor/protobuf.min.js"></script>
     <script src="dashcam-mp4.js"></script>
     <script src="script.js"></script>
+    <script src="violation-report.js"></script>
 </body>
 </html>

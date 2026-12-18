@@ -4,10 +4,12 @@
   "description": "TDashcam Studio - Multi-camera synchronized tesla dashcam playback",
   "private": true,
   "scripts": {
+    "start": "node server.js",
+    "test": "node tests/e2e.test.js",
     "tauri": "npx tauri",
     "tauri:dev": "npx tauri dev",
     "tauri:build": "npx tauri build",
-    "serve": "npx http-server src -p 8188 -c-1",
+    "serve": "node server.js",
     "inject:umami": "node scripts/inject-umami.js"
   },
   "devDependencies": {

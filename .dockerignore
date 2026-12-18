@@ -2,3 +2,9 @@
 .gitignore
 Dockerfile
 .codebuddy
+server
+server.js
+tests
+src-tauri
+reports
+.teslacam-local

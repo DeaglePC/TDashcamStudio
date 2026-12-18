@@ -43,6 +43,10 @@
     "externalBin": [
       "binaries/ffmpeg"
     ],
+    "resources": {
+      "../server.js": "ai-server/server.js",
+      "../server/*": "ai-server/server/"
+    },
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
