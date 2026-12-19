@@ -132,17 +132,35 @@ jobs:
           UMAMI_WEBSITE_ID: ${{ secrets.UMAMI_WEBSITE_ID }}
         run: node scripts/inject-umami.js
 
+      - name: Configure optional macOS Developer ID signing
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          _APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "$_APPLE_CERTIFICATE" && -n "$_APPLE_SIGNING_IDENTITY" ]]; then
+            {
+              printf 'APPLE_CERTIFICATE<<EOF_CERT\n%s\nEOF_CERT\n' "$_APPLE_CERTIFICATE"
+              echo "APPLE_CERTIFICATE_PASSWORD=$_APPLE_CERTIFICATE_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$_APPLE_SIGNING_IDENTITY"
+              if [[ -n "$_APPLE_ID" ]]; then echo "APPLE_ID=$_APPLE_ID"; fi
+              if [[ -n "$_APPLE_PASSWORD" ]]; then echo "APPLE_PASSWORD=$_APPLE_PASSWORD"; fi
+              if [[ -n "$_APPLE_TEAM_ID" ]]; then echo "APPLE_TEAM_ID=$_APPLE_TEAM_ID"; fi
+            } >> "$GITHUB_ENV"
+            echo "macOS Developer ID signing enabled."
+          else
+            echo "macOS Developer ID signing secrets not configured; building unsigned .dmg."
+          fi
+
       - name: Build Direct Edition Tauri App
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: configure Apple Developer ID signing + Notarization in GitHub Secrets
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: 'TDashcam Studio v__VERSION__'
