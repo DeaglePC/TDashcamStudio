@@ -3252,6 +3252,9 @@ class ModernVideoControls {
         if (this.confirmClipBtn) {
             this.confirmClipBtn.title = i18n[this.viewer.currentLanguage].confirmClip;
         }
+        if (this.viewer.violationAssistant) {
+            this.viewer.violationAssistant.updateButtonState();
+        }
     }
 
     updateTimeDisplay() {
@@ -7241,6 +7244,9 @@ class TeslaCamViewer {
         this.multiCameraPlayer = new MultiCameraPlayer();
         this.continuousPlayer = new ContinuousVideoPlayer(this.multiCameraPlayer);
         this.videoControls = new ModernVideoControls(this.continuousPlayer, this);
+        this.violationAssistant = typeof window.ViolationReportAssistant === 'function'
+            ? new window.ViolationReportAssistant(this)
+            : null;
         this.initializeEventListeners();
         this.initializeFlatpickr();
         this.loadTheme();
@@ -7517,10 +7523,15 @@ class TeslaCamViewer {
 
     handleGlobalKeydown(e) {
         const activeElement = document.activeElement;
-        const isTyping = activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA' || activeElement.isContentEditable);
+        const isTyping = activeElement && (
+            activeElement.tagName === 'INPUT' ||
+            activeElement.tagName === 'TEXTAREA' ||
+            activeElement.tagName === 'SELECT' ||
+            activeElement.isContentEditable
+        );
+        const aiModalOpen = document.getElementById('aiViolationModal')?.classList.contains('show');
 
-
-        if (e.key === ' ' && !isTyping) {
+        if (e.key === ' ' && !isTyping && !aiModalOpen) {
             e.preventDefault();
             this.videoControls.togglePlayPause();
         }
@@ -7919,6 +7930,7 @@ class TeslaCamViewer {
         const event = this.eventGroups.find(e => e.eventId === eventId);
         if (!event) return;
         this.currentEvent = event;
+        if (this.violationAssistant) this.violationAssistant.updateButtonState();
 
         if (this.dom.headerLocationDisplay) {
             if (event.city && event.lat && event.lon) {
@@ -9793,6 +9805,9 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
         preloadFonts();
         window.viewer = new TeslaCamViewer();
+        if (!window.viewer.violationAssistant && typeof window.ViolationReportAssistant === 'function') {
+            window.viewer.violationAssistant = new window.ViolationReportAssistant(window.viewer);
+        }
         window.addEventListener('beforeunload', () => { if (window.viewer) window.viewer.destroy(); });
         console.log('TDashcam Studio Initialized');
     } catch (error) {
