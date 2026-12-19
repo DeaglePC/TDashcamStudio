@@ -74,16 +74,13 @@ jobs:
         run: |
           mkdir -p src-tauri/binaries
           if [[ "${{ matrix.ffmpeg_suffix }}" == "aarch64-apple-darwin" ]]; then
-            curl -fsSL "https://www.osxexperts.net/ffmpeg7arm.zip" -o ffmpeg.zip
-            unzip -o ffmpeg.zip
-            mv ffmpeg src-tauri/binaries/ffmpeg-aarch64-apple-darwin
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64" -o src-tauri/binaries/ffmpeg-aarch64-apple-darwin
           else
-            curl -fsSL "https://www.osxexperts.net/ffmpeg7intel.zip" -o ffmpeg.zip
-            unzip -o ffmpeg.zip
-            mv ffmpeg src-tauri/binaries/ffmpeg-x86_64-apple-darwin
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64" -o src-tauri/binaries/ffmpeg-x86_64-apple-darwin
           fi
           chmod +x src-tauri/binaries/ffmpeg-*
-          ls -la src-tauri/binaries/
+          file src-tauri/binaries/ffmpeg-*
+          ls -lh src-tauri/binaries/
 
       - name: Download FFmpeg (Linux)
         if: matrix.platform == 'ubuntu-22.04'

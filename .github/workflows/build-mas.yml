@@ -58,25 +58,33 @@ jobs:
           MAS_FFMPEG_X64_URL: ${{ vars.MAS_FFMPEG_X64_URL }}
         run: |
           mkdir -p src-tauri/binaries
-          ARM_URL="${MAS_FFMPEG_ARM64_URL:-https://www.osxexperts.net/ffmpeg7arm.zip}"
-          X64_URL="${MAS_FFMPEG_X64_URL:-https://www.osxexperts.net/ffmpeg7intel.zip}"
+          ARM_URL="${MAS_FFMPEG_ARM64_URL:-https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64}"
+          X64_URL="${MAS_FFMPEG_X64_URL:-https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64}"
 
-          curl -fsSL "$ARM_URL" -o ffmpeg-arm.zip
-          unzip -o ffmpeg-arm.zip -d tmp-arm
-          find tmp-arm -name ffmpeg -type f -exec cp {} src-tauri/binaries/ffmpeg-aarch64-apple-darwin \;
+          download_ffmpeg() {
+            local url="$1"
+            local dest="$2"
+            if [[ "$url" == *.zip ]]; then
+              local tmpdir="$(mktemp -d)"
+              curl -fsSL "$url" -o "$tmpdir/ffmpeg.zip"
+              unzip -o "$tmpdir/ffmpeg.zip" -d "$tmpdir/out"
+              find "$tmpdir/out" -name ffmpeg -type f -exec cp {} "$dest" \;
+              rm -rf "$tmpdir"
+            else
+              curl -fsSL "$url" -o "$dest"
+            fi
+            chmod +x "$dest"
+          }
 
-          curl -fsSL "$X64_URL" -o ffmpeg-x64.zip
-          unzip -o ffmpeg-x64.zip -d tmp-x64
-          find tmp-x64 -name ffmpeg -type f -exec cp {} src-tauri/binaries/ffmpeg-x86_64-apple-darwin \;
+          download_ffmpeg "$ARM_URL" src-tauri/binaries/ffmpeg-aarch64-apple-darwin
+          download_ffmpeg "$X64_URL" src-tauri/binaries/ffmpeg-x86_64-apple-darwin
 
-          chmod +x src-tauri/binaries/ffmpeg-*
           lipo -create \
             src-tauri/binaries/ffmpeg-aarch64-apple-darwin \
             src-tauri/binaries/ffmpeg-x86_64-apple-darwin \
             -output src-tauri/binaries/ffmpeg-universal-apple-darwin
           chmod +x src-tauri/binaries/ffmpeg-universal-apple-darwin
           lipo -info src-tauri/binaries/ffmpeg-universal-apple-darwin
-          rm -rf tmp-arm tmp-x64 ffmpeg-arm.zip ffmpeg-x64.zip
           ls -lh src-tauri/binaries/
 
       - name: Setup Node
