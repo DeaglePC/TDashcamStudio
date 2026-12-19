@@ -9,7 +9,7 @@
     "tauri": "npx tauri",
     "tauri:dev": "npx tauri dev",
     "tauri:build": "npx tauri build",
-    "tauri:build:mas": "npx tauri build --target universal-apple-darwin --bundles app --config src-tauri/tauri.mas.conf.json -- --features mas",
+    "tauri:build:mas": "npx tauri build --target universal-apple-darwin --bundles app --config src-tauri/tauri.mas.conf.json --features mas",
     "serve": "node server.js",
     "inject:umami": "node scripts/inject-umami.js"
   },
