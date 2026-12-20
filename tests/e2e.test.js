@@ -64,13 +64,26 @@ async function runTests() {
     const jsResp = await fetch(`${baseUrl}/violation-report.js`);
     assert.strictEqual(jsResp.status, 200);
 
-    // Health check + Tauri CORS check
-    console.log('[3/8] 验证 /api/health 本地 CLI、FFmpeg 检测与 Tauri CORS 跨域头...');
+    // Health check + Tauri CORS & Private Network Access (Windows WebView2) check
+    console.log('[3/8] 验证 /api/health 本地 CLI、FFmpeg 检测与 macOS/Windows Tauri CORS + PNA 跨域头...');
+    const pnaPreflight = await fetch(`${baseUrl}/api/health`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://tauri.localhost',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Private-Network': 'true'
+      }
+    });
+    assert.strictEqual(pnaPreflight.status, 204);
+    assert.strictEqual(pnaPreflight.headers.get('access-control-allow-origin'), 'http://tauri.localhost', 'must allow Windows WebView2 origin');
+    assert.strictEqual(pnaPreflight.headers.get('access-control-allow-private-network'), 'true', 'must allow PNA preflight on Windows WebView2');
+
     const healthResp = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: 'tauri://localhost' }
     });
     assert.strictEqual(healthResp.status, 200);
     assert.strictEqual(healthResp.headers.get('access-control-allow-origin'), 'tauri://localhost', 'must allow Tauri WebView origin');
+    assert.strictEqual(healthResp.headers.get('access-control-allow-private-network'), 'true', 'must include PNA header on GET');
     const health = await healthResp.json();
     assert.strictEqual(health.ok, true);
     assert.strictEqual(health.tools.ffmpeg.available, true, 'ffmpeg must be available');

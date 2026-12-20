@@ -70,18 +70,22 @@ function isSafeFileName(name) {
     !name.includes('/') && !name.includes('\\') && !name.includes('..');
 }
 
-function isAllowedCorsOrigin(origin) {
+function isAllowedCorsOrigin(origin, req) {
   if (!origin) return false;
+  if (origin === 'null' && req && isLoopbackRequest(req)) return true;
   return /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/i.test(origin);
 }
 
 function applyCorsHeaders(req, res) {
   const origin = req.headers.origin;
-  if (isAllowedCorsOrigin(origin)) {
+  if (isAllowedCorsOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range, Cache-Control');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     res.setHeader('Vary', 'Origin');
+  } else if (req.headers['access-control-request-private-network'] === 'true' && isLoopbackRequest(req)) {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
 }
 
@@ -1017,10 +1021,26 @@ function createServer(options = {}) {
 if (require.main === module) {
   const requestedPort = process.env.PORT !== undefined ? Number(process.env.PORT) : DEFAULT_PORT;
   const server = createServer({ port: requestedPort });
-  server.listen(requestedPort, DEFAULT_HOST, () => {
+  let retriedLoopback = false;
+
+  server.on('error', (err) => {
+    const canFallback = !retriedLoopback && DEFAULT_HOST !== '127.0.0.1' &&
+      (err?.code === 'EACCES' || err?.code === 'EADDRNOTAVAIL' || err?.code === 'EADDRINUSE' || err?.code === 'EAFNOSUPPORT');
+    if (canFallback) {
+      retriedLoopback = true;
+      console.warn(`[TeslaCamServer] 绑定 ${DEFAULT_HOST}:${requestedPort} 失败 (${err.code})，自动回退至 127.0.0.1:${requestedPort}`);
+      server.listen(requestedPort, '127.0.0.1');
+      return;
+    }
+    console.error(`[TeslaCamServer] 启动监听失败 (${DEFAULT_HOST}:${requestedPort}):`, err?.message || err);
+    process.exit(1);
+  });
+
+  server.on('listening', () => {
     const activePort = server.address()?.port || requestedPort;
+    const activeHost = server.address()?.address || DEFAULT_HOST;
     const lanIp = getLocalLanIp();
-    console.log(`TESLACAM_AI_SERVER_READY port=${activePort}`);
+    console.log(`TESLACAM_AI_SERVER_READY host=${activeHost} port=${activePort}`);
     console.log('');
     console.log('======================================================');
     console.log('  TDashcam Studio 本地服务已启动（含 AI 违章分析与随手拍）');
@@ -1030,6 +1050,8 @@ if (require.main === module) {
     console.log('======================================================');
     console.log('');
   });
+
+  server.listen(requestedPort, DEFAULT_HOST);
 
   const shutdown = () => {
     server.close(() => process.exit(0));

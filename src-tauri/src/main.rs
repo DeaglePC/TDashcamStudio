@@ -26,6 +26,9 @@ struct AiServerState {
     url: Mutex<Option<String>>,
     error: Mutex<Option<String>>,
     ffmpeg_path: Mutex<Option<String>>,
+    node_path: Mutex<Option<String>>,
+    script_path: Mutex<Option<String>>,
+    log_path: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -43,6 +46,10 @@ struct AiServerInfo {
     running: bool,
     error: Option<String>,
     ffmpeg_path: Option<String>,
+    node_path: Option<String>,
+    script_path: Option<String>,
+    log_path: Option<String>,
+    log_tail: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -126,27 +133,77 @@ fn get_app_edition() -> AppEditionInfo {
 }
 
 #[cfg(not(feature = "mas"))]
+fn read_log_tail(log_path: &Option<String>) -> Option<String> {
+    let p = log_path.as_deref()?;
+    let content = std::fs::read_to_string(p).ok()?;
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let start = lines.len().saturating_sub(12);
+    Some(lines[start..].join("\n"))
+}
+
+#[cfg(not(feature = "mas"))]
 #[tauri::command]
 fn get_ai_server_info(state: tauri::State<'_, AiServerState>) -> AiServerInfo {
     let url = state.url.lock().ok().and_then(|g| g.clone());
-    let error = state.error.lock().ok().and_then(|g| g.clone());
+    let mut error = state.error.lock().ok().and_then(|g| g.clone());
     let ffmpeg_path = state.ffmpeg_path.lock().ok().and_then(|g| g.clone());
+    let node_path = state.node_path.lock().ok().and_then(|g| g.clone());
+    let script_path = state.script_path.lock().ok().and_then(|g| g.clone());
+    let log_path = state.log_path.lock().ok().and_then(|g| g.clone());
+
+    let mut exit_note: Option<String> = None;
     let running = state
         .child
         .lock()
         .ok()
         .map(|mut g| match g.as_mut() {
-            Some(c) => matches!(c.try_wait(), Ok(None)),
+            Some(c) => match c.try_wait() {
+                Ok(None) => true,
+                Ok(Some(status)) => {
+                    exit_note = Some(format!("进程已退出 ({status})"));
+                    false
+                }
+                Err(e) => {
+                    exit_note = Some(format!("查询进程状态失败: {e}"));
+                    false
+                }
+            },
             None => false,
         })
         .unwrap_or(false);
+
+    let log_tail = read_log_tail(&log_path);
+    if !running && error.is_none() {
+        if let Some(note) = exit_note {
+            error = Some(match &log_tail {
+                Some(tail) => format!("{note} | {tail}"),
+                None => note,
+            });
+        }
+    }
 
     AiServerInfo {
         url,
         running,
         error,
         ffmpeg_path,
+        node_path,
+        script_path,
+        log_path,
+        log_tail,
     }
+}
+
+#[cfg(not(feature = "mas"))]
+#[tauri::command]
+fn restart_ai_server(app: tauri::AppHandle) -> AiServerInfo {
+    stop_local_ai_server(&app);
+    spawn_local_ai_server_handle(&app);
+    get_ai_server_info(app.state::<AiServerState>())
 }
 
 #[cfg(feature = "mas")]
@@ -157,11 +214,36 @@ fn get_ai_server_info() -> AiServerInfo {
         running: false,
         error: None,
         ffmpeg_path: find_bundled_ffmpeg().and_then(|p| p.to_str().map(|s| s.to_string())),
+        node_path: None,
+        script_path: None,
+        log_path: None,
+        log_tail: None,
     }
 }
 
+#[cfg(feature = "mas")]
+#[tauri::command]
+fn restart_ai_server() -> AiServerInfo {
+    get_ai_server_info()
+}
+
+fn clean_os_path(p: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{stripped}"));
+            }
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(stripped);
+            }
+        }
+    }
+    p
+}
+
 fn find_bundled_ffmpeg() -> Option<PathBuf> {
-    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let exe_dir = clean_os_path(std::env::current_exe().ok()?.parent()?.to_path_buf());
     #[cfg(target_os = "windows")]
     let names = ["ffmpeg.exe", "ffmpeg-x86_64-pc-windows-msvc.exe"];
     #[cfg(target_os = "macos")]
@@ -615,12 +697,19 @@ fn mas_export_bundle_to_dir(
 // ============================================================================
 #[cfg(not(feature = "mas"))]
 fn find_free_local_port() -> Option<u16> {
-    if let Ok(listener) = TcpListener::bind(("127.0.0.1", 18188)) {
-        return listener.local_addr().ok().map(|a| a.port());
+    for addr in [
+        ("0.0.0.0", 18188),
+        ("0.0.0.0", 0),
+        ("127.0.0.1", 18188),
+        ("127.0.0.1", 0),
+    ] {
+        if let Ok(listener) = TcpListener::bind(addr) {
+            if let Ok(local) = listener.local_addr() {
+                return Some(local.port());
+            }
+        }
     }
-    TcpListener::bind(("127.0.0.1", 0))
-        .ok()
-        .and_then(|l| l.local_addr().ok().map(|a| a.port()))
+    None
 }
 
 #[cfg(not(feature = "mas"))]
@@ -632,16 +721,65 @@ fn build_enriched_path() -> String {
         if !existing.is_empty() {
             dirs.push(existing);
         }
+        if let Ok(nvm_sym) = std::env::var("NVM_SYMLINK") {
+            dirs.push(nvm_sym);
+        }
+        if let Ok(conda_prefix) = std::env::var("CONDA_PREFIX") {
+            dirs.push(conda_prefix.clone());
+            dirs.push(format!("{conda_prefix}\\Library\\bin"));
+            dirs.push(format!("{conda_prefix}\\Scripts"));
+        }
         if let Ok(appdata) = std::env::var("APPDATA") {
             dirs.push(format!("{appdata}\\npm"));
+            dirs.push(format!("{appdata}\\nvm"));
+            let nvm_dir = PathBuf::from(&appdata).join("nvm");
+            if let Ok(entries) = std::fs::read_dir(nvm_dir) {
+                let mut versions: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir() && p.join("node.exe").is_file())
+                    .collect();
+                versions.sort();
+                if let Some(latest) = versions.pop() {
+                    if let Some(s) = latest.to_str() {
+                        dirs.push(s.to_string());
+                    }
+                }
+            }
+            let fnm_dir = PathBuf::from(&appdata).join("fnm").join("node-versions");
+            if let Ok(entries) = std::fs::read_dir(fnm_dir) {
+                let mut versions: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path().join("installation"))
+                    .filter(|p| p.is_dir() && p.join("node.exe").is_file())
+                    .collect();
+                versions.sort();
+                if let Some(latest) = versions.pop() {
+                    if let Some(s) = latest.to_str() {
+                        dirs.push(s.to_string());
+                    }
+                }
+            }
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             dirs.push(format!("{local}\\Programs\\nodejs"));
+            dirs.push(format!("{local}\\Volta\\bin"));
+            dirs.push(format!("{local}\\fnm_multishells"));
         }
         if let Ok(profile) = std::env::var("USERPROFILE") {
             dirs.push(format!("{profile}\\.local\\bin"));
+            dirs.push(format!("{profile}\\scoop\\shims"));
+            dirs.push(format!("{profile}\\.volta\\bin"));
+            dirs.push(format!("{profile}\\miniconda3"));
+            dirs.push(format!("{profile}\\miniconda3\\Library\\bin"));
+            dirs.push(format!("{profile}\\anaconda3"));
+            dirs.push(format!("{profile}\\anaconda3\\Library\\bin"));
         }
         dirs.push("C:\\Program Files\\nodejs".to_string());
+        dirs.push("C:\\Program Files (x86)\\nodejs".to_string());
+        dirs.push("C:\\ProgramData\\chocolatey\\bin".to_string());
+        dirs.push("C:\\ProgramData\\miniconda3".to_string());
+        dirs.push("C:\\ProgramData\\anaconda3".to_string());
         dirs.join(";")
     }
     #[cfg(not(target_os = "windows"))]
@@ -687,53 +825,114 @@ fn find_binary_in_path(enriched_path: &str, name: &str) -> Option<PathBuf> {
     #[cfg(not(target_os = "windows"))]
     let bin_name = name.to_string();
 
-    for dir in enriched_path.split(sep) {
+    for raw_dir in enriched_path.split(sep) {
+        let dir = raw_dir.trim().trim_matches('"');
         if dir.is_empty() {
             continue;
         }
         let candidate = Path::new(dir).join(&bin_name);
         if candidate.is_file() {
-            return Some(candidate);
+            return Some(clean_os_path(candidate));
         }
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut where_cmd = Command::new("where.exe");
+        where_cmd.arg(&bin_name).creation_flags(0x08000000);
+        if let Ok(out) = where_cmd.output() {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    let p = PathBuf::from(line.trim().trim_matches('"'));
+                    if p.is_file() {
+                        return Some(clean_os_path(p));
+                    }
+                }
+            }
+        }
+    }
+
     None
 }
 
 #[cfg(not(feature = "mas"))]
-fn find_server_script(app: &tauri::App) -> Option<PathBuf> {
+fn find_server_script(app: &tauri::AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(res_dir) = app.path().resource_dir() {
+        let res_dir = clean_os_path(res_dir);
         candidates.push(res_dir.join("ai-server").join("server.js"));
         candidates.push(res_dir.join("server.js"));
         candidates.push(res_dir.join("_up_").join("server.js"));
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let exe_dir = clean_os_path(exe_dir.to_path_buf());
+            candidates.push(exe_dir.join("ai-server").join("server.js"));
+            candidates.push(exe_dir.join("resources").join("ai-server").join("server.js"));
+            candidates.push(exe_dir.join("server.js"));
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
+        let cwd = clean_os_path(cwd);
         candidates.push(cwd.join("server.js"));
         if let Some(parent) = cwd.parent() {
             candidates.push(parent.join("server.js"));
         }
     }
-    candidates.into_iter().find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file()).map(clean_os_path)
 }
 
 #[cfg(not(feature = "mas"))]
-fn spawn_local_ai_server(app: &tauri::App) {
+fn open_ai_server_log(app: &tauri::AppHandle) -> Option<(PathBuf, std::fs::File)> {
+    let base = app
+        .path()
+        .app_log_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .ok()
+        .map(clean_os_path)?;
+    let _ = std::fs::create_dir_all(&base);
+    let log_path = base.join("ai-server.log");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&log_path)
+        .ok()?;
+    Some((log_path, file))
+}
+
+#[cfg(not(feature = "mas"))]
+fn spawn_local_ai_server_handle(app: &tauri::AppHandle) {
     let state = app.state::<AiServerState>();
     let enriched_path = build_enriched_path();
 
+    if let Ok(mut e) = state.error.lock() {
+        *e = None;
+    }
+    if let Ok(mut u) = state.url.lock() {
+        *u = None;
+    }
+
     let Some(server_script) = find_server_script(app) else {
         if let Ok(mut e) = state.error.lock() {
-            *e = Some("未找到内置 AI 伴生服务脚本 server.js".to_string());
+            *e = Some("未找到内置 AI 伴生服务脚本 ai-server/server.js".to_string());
         }
         return;
     };
+    if let Ok(mut sp) = state.script_path.lock() {
+        *sp = Some(server_script.to_string_lossy().to_string());
+    }
 
     let Some(node_bin) = find_binary_in_path(&enriched_path, "node") else {
         if let Ok(mut e) = state.error.lock() {
-            *e = Some("未检测到 Node.js（运行本地 AI 违章分析需要 Node.js 18+）".to_string());
+            *e = Some("未检测到 Node.js 可执行文件（请确认已安装 Node.js 18+ 并加入 PATH）".to_string());
         }
         return;
     };
+    if let Ok(mut np) = state.node_path.lock() {
+        *np = Some(node_bin.to_string_lossy().to_string());
+    }
 
     let Some(port) = find_free_local_port() else {
         if let Ok(mut e) = state.error.lock() {
@@ -746,9 +945,25 @@ fn spawn_local_ai_server(app: &tauri::App) {
     cmd.arg(&server_script)
         .env("PORT", port.to_string())
         .env("HOST", "0.0.0.0")
-        .env("PATH", &enriched_path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .env("PATH", &enriched_path);
+
+    if let Some(parent) = server_script.parent() {
+        cmd.current_dir(parent);
+    }
+
+    if let Some((log_path, log_file)) = open_ai_server_log(app) {
+        if let Ok(mut lp) = state.log_path.lock() {
+            *lp = Some(log_path.to_string_lossy().to_string());
+        }
+        if let Ok(err_file) = log_file.try_clone() {
+            cmd.stdout(Stdio::from(log_file))
+                .stderr(Stdio::from(err_file));
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::from(log_file));
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
 
     if let Some(ffmpeg) = find_bundled_ffmpeg() {
         if let Some(s) = ffmpeg.to_str() {
@@ -782,6 +997,11 @@ fn spawn_local_ai_server(app: &tauri::App) {
 }
 
 #[cfg(not(feature = "mas"))]
+fn spawn_local_ai_server(app: &tauri::App) {
+    spawn_local_ai_server_handle(app.handle());
+}
+
+#[cfg(not(feature = "mas"))]
 fn stop_local_ai_server(app_handle: &tauri::AppHandle) {
     let state = app_handle.state::<AiServerState>();
     let maybe_child = state.child.lock().ok().and_then(|mut guard| guard.take());
@@ -808,6 +1028,7 @@ fn main() {
             write_binary_file,
             get_app_edition,
             get_ai_server_info,
+            restart_ai_server,
             mas_prepare_merged_video,
             mas_extract_frames,
             mas_cut_lossless_clip,

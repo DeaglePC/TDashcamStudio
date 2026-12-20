@@ -6,7 +6,9 @@ class ViolationReportAssistant {
         this.apiBase = '';
         this.edition = 'direct'; // 'direct' | 'mas'
         this.editionInfo = null;
+        this.tauriServerInfo = null;
         this.tauriServerError = null;
+        this.lastFetchError = null;
         this.health = null;
         this.masAbortController = null;
         this.serverOnline = false;
@@ -214,7 +216,15 @@ class ViolationReportAssistant {
     }
 
     getTauriInvoke() {
-        return window.__TAURI__?.core?.invoke || window.__TAURI__?.tauri?.invoke || null;
+        return window.__TAURI__?.core?.invoke
+            || window.__TAURI__?.invoke
+            || window.__TAURI__?.tauri?.invoke
+            || window.__TAURI_INTERNALS__?.invoke
+            || null;
+    }
+
+    isTauriRuntime() {
+        return Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
     }
 
     toPreviewUrl(localPath) {
@@ -301,9 +311,14 @@ class ViolationReportAssistant {
 
             try {
                 const info = await invoke('get_ai_server_info');
+                this.tauriServerInfo = info || null;
                 if (info?.url) {
                     this.apiBase = info.url.replace(/\/$/, '');
-                    this.tauriServerError = null;
+                    if (info.running === false) {
+                        this.tauriServerError = info.error || info.log_tail || '内置 AI 伴生服务进程已退出';
+                    } else {
+                        this.tauriServerError = null;
+                    }
                     return this.apiBase;
                 }
                 this.tauriServerError = info?.error || '桌面端内置 AI 服务未启动';
@@ -317,6 +332,7 @@ class ViolationReportAssistant {
     }
 
     async checkHealth() {
+        this.lastFetchError = null;
         await this.resolveApiBase();
         if (this.edition === 'mas') {
             this.serverOnline = Boolean(this.editionInfo?.bundled_ffmpeg);
@@ -336,7 +352,15 @@ class ViolationReportAssistant {
             return;
         }
 
-        const maxAttempts = window.__TAURI__ ? 4 : 1;
+        const inTauri = this.isTauriRuntime();
+        if (inTauri && !this.apiBase) {
+            this.serverOnline = false;
+            this.health = null;
+            this.applyOfflineUI();
+            return;
+        }
+
+        const maxAttempts = inTauri ? 8 : 1;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             try {
                 const resp = await fetch(this.apiUrl('/api/health'), { cache: 'no-store' });
@@ -344,17 +368,61 @@ class ViolationReportAssistant {
                 const data = await resp.json();
                 this.health = data;
                 this.serverOnline = true;
+                this.tauriServerError = null;
+                this.lastFetchError = null;
                 this.applyHealthToUI(data);
                 return;
-            } catch {
+            } catch (err) {
+                this.lastFetchError = err?.message || String(err);
                 if (attempt < maxAttempts - 1) {
-                    await new Promise((r) => setTimeout(r, 450));
+                    await new Promise((r) => setTimeout(r, 500));
                 }
             }
         }
+
+        if (inTauri) {
+            const invoke = this.getTauriInvoke();
+            if (typeof invoke === 'function') {
+                try {
+                    const latestInfo = await invoke('get_ai_server_info');
+                    if (latestInfo) {
+                        this.tauriServerInfo = latestInfo;
+                        if (latestInfo.error) {
+                            this.tauriServerError = latestInfo.error;
+                        } else if (!latestInfo.running) {
+                            this.tauriServerError = latestInfo.log_tail
+                                ? `伴生服务进程已退出：${latestInfo.log_tail}`
+                                : '伴生服务进程启动后已退出';
+                        } else if (this.lastFetchError) {
+                            this.tauriServerError = `服务进程运行中，但界面请求 ${this.apiBase}/api/health 失败（${this.lastFetchError}）`;
+                        }
+                    }
+                } catch {}
+            }
+        }
+
         this.serverOnline = false;
         this.health = null;
         this.applyOfflineUI();
+    }
+
+    async restartDesktopServer() {
+        const btn = document.getElementById('aiRestartServerBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '正在重启并检测...';
+        }
+        try {
+            const invoke = this.getTauriInvoke();
+            if (typeof invoke === 'function') {
+                const info = await invoke('restart_ai_server');
+                this.tauriServerInfo = info || null;
+                await new Promise((r) => setTimeout(r, 400));
+            }
+        } catch (e) {
+            this.tauriServerError = e?.message || String(e);
+        }
+        await this.checkHealth();
     }
 
     applyHealthToUI(data) {
@@ -447,9 +515,30 @@ class ViolationReportAssistant {
         }
         if (this.dom.offlineNotice) {
             this.dom.offlineNotice.style.display = 'block';
-            if (window.__TAURI__) {
-                this.dom.offlineNotice.innerHTML =
-                    `桌面端内置 AI 服务未能启动（${this.escapeHtml(this.tauriServerError || '请确认本机已安装 Node.js 18+')}）。安装 Node.js 后重启 TDashcam Studio 即可直接使用本地 Codex / AGY / Claude CLI 违章识别。`;
+            if (this.isTauriRuntime()) {
+                const reason = this.tauriServerError
+                    || (this.lastFetchError ? `连接本地伴生服务失败：${this.lastFetchError}` : '请确认本机已安装 Node.js 18+');
+                const info = this.tauriServerInfo || {};
+                const diagLines = [
+                    info.url ? `服务地址: ${info.url}` : null,
+                    info.running !== undefined ? `进程状态: ${info.running ? '运行中' : '未运行'}` : null,
+                    info.node_path ? `Node 路径: ${info.node_path}` : null,
+                    info.script_path ? `脚本路径: ${info.script_path}` : null,
+                    info.log_path ? `日志文件: ${info.log_path}` : null,
+                    this.lastFetchError ? `健康检查异常: ${this.lastFetchError}` : null,
+                    info.log_tail ? `最近日志:\n${info.log_tail}` : null
+                ].filter(Boolean);
+                const diagHtml = diagLines.length > 0
+                    ? `<details class="ai-diag-details"><summary>查看启动诊断信息</summary><pre class="ai-diag-pre">${this.escapeHtml(diagLines.join('\n'))}</pre></details>`
+                    : '';
+                this.dom.offlineNotice.innerHTML = `
+                    <div class="ai-offline-row">
+                        <div class="ai-offline-msg">桌面端内置 AI 服务未能就绪（${this.escapeHtml(reason)}）。</div>
+                        <button type="button" id="aiRestartServerBtn" class="ai-retry-btn">🔄 重启服务并重新检测</button>
+                    </div>
+                    ${diagHtml}
+                `;
+                document.getElementById('aiRestartServerBtn')?.addEventListener('click', () => this.restartDesktopServer());
             } else {
                 this.dom.offlineNotice.innerHTML =
                     '调用本地 <strong>Codex / AGY / Claude CLI</strong> 与无损 FFmpeg 剪辑需要通过桌面端或本地服务启动。请在项目目录终端运行：<code>npm start</code>，然后访问 <code>http://localhost:8188</code>。';

@@ -10,10 +10,23 @@ function buildAugmentedPath() {
   const home = os.homedir();
   const extra = process.platform === 'win32'
     ? [
-        path.join(process.env.APPDATA || '', 'npm'),
-        path.join(process.env.LOCALAPPDATA || '', 'Programs'),
+        process.env.NVM_SYMLINK || '',
+        process.env.CONDA_PREFIX || '',
+        process.env.CONDA_PREFIX ? path.join(process.env.CONDA_PREFIX, 'Library', 'bin') : '',
+        process.env.CONDA_PREFIX ? path.join(process.env.CONDA_PREFIX, 'Scripts') : '',
+        process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
+        process.env.APPDATA ? path.join(process.env.APPDATA, 'nvm') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'nodejs') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Volta', 'bin') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'fnm_multishells') : '',
         path.join(home, '.local', 'bin'),
-        'C:\\Program Files\\nodejs'
+        path.join(home, '.volta', 'bin'),
+        path.join(home, 'scoop', 'shims'),
+        path.join(home, 'miniconda3'),
+        path.join(home, 'anaconda3'),
+        'C:\\Program Files\\nodejs',
+        'C:\\Program Files (x86)\\nodejs',
+        'C:\\ProgramData\\chocolatey\\bin'
       ]
     : [
         '/opt/homebrew/bin',
@@ -22,19 +35,25 @@ function buildAugmentedPath() {
         path.join(home, '.npm-global', 'bin'),
         path.join(home, '.volta', 'bin')
       ];
-  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const current = (process.env.PATH || '')
+    .split(path.delimiter)
+    .map((s) => s.trim().replace(/^"+|"+$/g, ''))
+    .filter(Boolean);
   return [...new Set([...current, ...extra.filter(Boolean)])].join(path.delimiter);
 }
 
 function resolveExecutable(name) {
   const dirs = buildAugmentedPath().split(path.delimiter).filter(Boolean);
+  const hasWinExt = /\.(exe|cmd|bat|com)$/i.test(name);
   const candidates = process.platform === 'win32'
-    ? [name, `${name}.exe`, `${name}.cmd`, `${name}.bat`]
+    ? (hasWinExt ? [name] : [`${name}.exe`, `${name}.cmd`, `${name}.bat`, `${name}.com`])
     : [name];
 
   for (const dir of dirs) {
+    const cleanDir = dir.trim().replace(/^"+|"+$/g, '');
+    if (!cleanDir) continue;
     for (const cand of candidates) {
-      const full = path.join(dir, cand);
+      const full = path.join(cleanDir, cand);
       try {
         if (process.platform === 'win32') {
           if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
@@ -46,6 +65,33 @@ function resolveExecutable(name) {
     }
   }
   return null;
+}
+
+/**
+ * On Windows, npm global CLIs (codex.cmd / claude.cmd / agy.cmd) are tiny batch shims around a JS entrypoint.
+ * Unwrapping them to run directly with `process.execPath` (node.exe) avoids cmd.exe quoting/newline limits
+ * and Node v24+/v25 DEP0190 warnings.
+ */
+function unwrapWindowsNodeCmdShim(cmdPath) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(cmdPath)) return null;
+  try {
+    const content = fs.readFileSync(cmdPath, 'utf8');
+    const match = content.match(/"(?:%dp0%|%~dp0)\\?([^"\r\n]+\.(?:js|mjs|cjs))"/i);
+    if (!match) return null;
+    const relTarget = match[1].replace(/^\\+/, '');
+    const jsPath = path.resolve(path.dirname(cmdPath), relTarget);
+    if (fs.existsSync(jsPath) && fs.statSync(jsPath).isFile()) {
+      return jsPath;
+    }
+  } catch {}
+  return null;
+}
+
+function quoteWinCmdArg(arg) {
+  const s = String(arg).replace(/\r?\n/g, ' ');
+  if (s === '') return '""';
+  if (!/[\s"&|<>^()%!]/.test(s)) return s;
+  return `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 }
 
 function resolveFfmpegBin() {
@@ -70,14 +116,32 @@ function resolveFfprobeBin() {
 function runProcess(command, args, options = {}) {
   const { timeoutMs = 120000, cwd, stdinData, signal } = options;
   return new Promise((resolve, reject) => {
-    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(command);
-    const child = spawn(command, args, {
+    const env = { ...process.env, PATH: buildAugmentedPath() };
+    let spawnBin = command;
+    let spawnArgs = args;
+    let spawnOpts = {
       cwd,
-      shell: needsShell,
+      shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: buildAugmentedPath() }
-    });
+      env
+    };
+
+    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) {
+      const nodeEntry = unwrapWindowsNodeCmdShim(command);
+      if (nodeEntry) {
+        spawnBin = process.execPath;
+        spawnArgs = [nodeEntry, ...args];
+      } else {
+        const comspec = process.env.ComSpec || 'cmd.exe';
+        const cmdLine = [quoteWinCmdArg(command), ...args.map(quoteWinCmdArg)].join(' ');
+        spawnBin = comspec;
+        spawnArgs = ['/d', '/s', '/c', `"${cmdLine}"`];
+        spawnOpts.windowsVerbatimArguments = true;
+      }
+    }
+
+    const child = spawn(spawnBin, spawnArgs, spawnOpts);
 
     let stdout = '';
     let stderr = '';

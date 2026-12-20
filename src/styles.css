@@ -3410,6 +3410,65 @@ body:not(.dark-theme) #cancelClipBtn:hover {
 .ai-alert.success { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4); color: var(--text-primary); }
 .ai-alert.warning { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: var(--text-primary); }
 
+.ai-offline-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ai-offline-msg {
+    flex: 1 1 320px;
+    word-break: break-word;
+}
+
+.ai-retry-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(245, 158, 11, 0.6);
+    background: rgba(245, 158, 11, 0.22);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ai-retry-btn:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.34);
+}
+
+.ai-retry-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.ai-diag-details {
+    margin-top: 8px;
+    font-size: 12px;
+}
+
+.ai-diag-details summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    user-select: none;
+}
+
+.ai-diag-pre {
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.28);
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
 .ai-footer-actions {
     display: flex;
     justify-content: flex-end;
