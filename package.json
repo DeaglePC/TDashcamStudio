@@ -14,7 +14,7 @@
     "inject:umami": "node scripts/inject-umami.js"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0"
+    "@tauri-apps/cli": "^2.13.1"
   },
   "author": "",
   "license": "AGPL-3.0"

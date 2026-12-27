@@ -121,7 +121,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf desktop-file-utils
 
       - name: Install npm dependencies
         run: npm install
@@ -172,6 +172,33 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Verify AppImage compliance (AppImageHub lint)
+        if: matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find src-tauri/target -path '*/release/bundle/appimage/*.AppImage' ! -name 't-dashcam-studio*' | head -n 1)"
+          if [[ -z "$APPIMAGE" ]]; then
+            APPIMAGE="$(find src-tauri/target -path '*/release/bundle/appimage/*.AppImage' | head -n 1)"
+          fi
+          echo "Inspecting AppImage: $APPIMAGE"
+          chmod +x "$APPIMAGE"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          (cd "$TMPDIR" && "$GITHUB_WORKSPACE/$APPIMAGE" --appimage-extract >/dev/null)
+          APPDIR="$TMPDIR/squashfs-root"
+          ls -la "$APPDIR"
+          test -x "$APPDIR/AppRun"
+          test -e "$APPDIR/.DirIcon"
+          file -L "$APPDIR/.DirIcon"
+          DESKTOP_FILE="$(find "$APPDIR" -maxdepth 1 -name '*.desktop' | head -n 1)"
+          test -n "$DESKTOP_FILE"
+          cat "$DESKTOP_FILE"
+          desktop-file-validate "$DESKTOP_FILE"
+          grep -q '^Icon=' "$DESKTOP_FILE"
+          grep -q '^Categories=.*Video' "$DESKTOP_FILE"
+          echo "AppImage compliance checks passed!"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
